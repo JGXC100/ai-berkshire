@@ -1,0 +1,36 @@
+services:
+  workbench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-berkshire-workbench
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定宿主机回环地址（工作台无登录鉴权）；如需反向代理或内网访问，
+      # 可设置 WORKBENCH_BIND=0.0.0.0 并配合 Nginx/Caddy/VPN 鉴权。
+      - "${WORKBENCH_BIND:-127.0.0.1}:${WORKBENCH_PORT:-8000}:8000"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      EVAL_JUDGE_MODEL: ${EVAL_JUDGE_MODEL:-}
+      FINMIND_TOKEN: ${FINMIND_TOKEN:-}
+    volumes:
+      # 持久化保存 local/workbench_config.json 与 local/workbench_runs/
+      # 使用命名卷可避免 Linux 宿主机 UID 权限问题；如需直接访问宿主机目录，
+      # 可改为 ./local:/app/local（Linux 上先执行 chown -R 1000:1000 local）。
+      - workbench_local:/app/local
+    # 若希望更新研报免重建镜像，可按需取消以下只读挂载注释：
+    # - ./.git:/app/.git:ro
+    # - ./reports:/app/reports:ro
+    # - ./投资炼丹:/app/投资炼丹:ro
+    # - ./筛选公司:/app/筛选公司:ro
+    # - ./skills:/app/skills:ro
+    # - ./assets:/app/assets:ro
+    # - ./data:/app/data:ro
+
+volumes:
+  workbench_local:

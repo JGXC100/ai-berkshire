@@ -29,6 +29,24 @@ chmod +x dev.sh
 ./dev.sh prod
 ```
 
+## Docker 部署
+
+仓库根目录已提供多阶段 [Dockerfile](../../Dockerfile)、[docker-compose.yml](../../docker-compose.yml) 与 [.dockerignore](../../.dockerignore)（构建时自动编译前端、安装 Python 依赖及运行所需的 `git` / `curl`，排除 `local/`、`.env` 和本地密钥）：
+
+```bash
+# 在仓库根目录启动（默认绑定 127.0.0.1:8000）
+docker compose up -d --build
+
+# 查看日志与健康状态
+docker compose logs -f workbench
+docker compose ps
+```
+
+- **持久化目录**：AI 接口设置（`local/workbench_config.json`）与技能运行历史（`local/workbench_runs/`）存放在命名卷 `workbench_local`（挂载至 `/app/local`），重建镜像不丢失；如需直接挂载宿主机目录可改为 `./local:/app/local`（Linux 上提前 `chown -R 1000:1000 local`）。
+- **可选环境变量**（可直接写在宿主机 `.env` 或 Compose 环境中）：`WORKBENCH_BIND`（默认 `127.0.0.1`）、`WORKBENCH_PORT`（默认 `8000`）、`TZ`（默认 `Asia/Shanghai`）、`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENROUTER_API_KEY`、`ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`、`EVAL_JUDGE_MODEL`、`FINMIND_TOKEN`。
+- **更新研报**：重新执行 `git pull && docker compose up -d --build` 即可，也可按 `docker-compose.yml` 注释将 `.git/`、`reports/`、`skills/` 等目录以 `:ro` 只读挂载。
+- **公网安全提示**：工作台本身无登录鉴权，部署到公网服务器时请保持 `WORKBENCH_BIND=127.0.0.1`，并通过 Nginx/Caddy/VPN/Cloudflare Access 等反向代理加鉴权后访问。
+
 ## 后端测试
 
 ```bash
