@@ -9,7 +9,6 @@ import {
   Settings,
   Sparkles,
   Square,
-  Users,
   X,
 } from "lucide-react";
 import {
@@ -39,7 +38,6 @@ export function SkillsPage({
   const [showSettings, setShowSettings] = useState(false);
 
   const [skills, setSkills] = useState<SkillSummary[]>([]);
-  const [skillFilter, setSkillFilter] = useState("");
   const [selectedId, setSelectedId] = useState("investment-research");
   const [skillDetail, setSkillDetail] = useState<SkillDetail | null>(null);
   const [showSource, setShowSource] = useState(false);
@@ -96,17 +94,13 @@ export function SkillsPage({
   }, [activeRun?.id, activeRun?.status]);
 
   const groupedSkills = useMemo(() => {
-    const q = skillFilter.trim().toLowerCase();
-    const filtered = q
-      ? skills.filter((s) => `${s.id} ${s.label} ${s.title} ${s.category}`.toLowerCase().includes(q))
-      : skills;
     const map = new Map<string, SkillSummary[]>();
-    for (const s of filtered) {
+    for (const s of skills) {
       if (!map.has(s.category)) map.set(s.category, []);
       map.get(s.category)!.push(s);
     }
     return Array.from(map.entries());
-  }, [skills, skillFilter]);
+  }, [skills]);
 
   const startRun = () => {
     setErr("");
@@ -203,104 +197,52 @@ export function SkillsPage({
       {err && <ErrorBanner message={err} />}
 
       <div className="grid lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Skill picker + history */}
-        <div className="lg:col-span-4 min-w-0 space-y-5">
-          <Card className="overflow-hidden">
-            <div className="p-3 border-b border-[var(--border)]">
-              <input
-                value={skillFilter}
-                onChange={(e) => setSkillFilter(e.target.value)}
-                placeholder="筛选 23 个 Skill..."
-                className="w-full px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-sm focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="max-h-[48vh] overflow-y-auto p-2 space-y-3">
-              {groupedSkills.map(([cat, list]) => (
-                <div key={cat} className="space-y-1">
-                  <div className="px-2 text-[11px] font-medium text-[var(--ink-subtle)] tracking-wider uppercase">
-                    {cat}
-                  </div>
-                  {list.map((sk) => {
-                    const on = sk.id === selectedId;
-                    return (
-                      <button
-                        key={sk.id}
-                        onClick={() => {
-                          setSelectedId(sk.id);
-                          setShowSource(false);
-                        }}
-                        className={`w-full px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
-                          on
-                            ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                            : "hover:bg-[var(--surface-muted)]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium truncate">{sk.label}</span>
-                          {sk.is_team && (
-                            <Badge tone="accent">
-                              <Users className="w-3 h-3 mr-0.5" /> 4视角
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="text-[11px] font-mono text-[var(--ink-subtle)] truncate mt-0.5">
-                          /{sk.id}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card className="overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
-              <History className="w-3.5 h-3.5" />
-              运行历史（local/workbench_runs/）
-            </div>
-            <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border)]">
-              {runs.length === 0 ? (
-                <div className="p-4 text-xs text-[var(--ink-subtle)] text-center">暂无运行记录</div>
-              ) : (
-                runs.map((r) => (
-                  <button
-                    key={r.id}
-                    onClick={() => openHistoryRun(r.id)}
-                    className={`w-full px-4 py-2.5 text-left hover:bg-[var(--surface-muted)] cursor-pointer ${
-                      activeRun?.id === r.id ? "bg-[var(--surface-muted)]" : ""
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium truncate">{r.arguments}</span>
-                      <Badge
-                        tone={
-                          r.status === "done"
-                            ? "accent"
-                            : r.status === "error"
-                            ? "danger"
-                            : "warn"
-                        }
-                      >
-                        {r.status}
-                      </Badge>
-                    </div>
-                    <div className="text-[11px] text-[var(--ink-subtle)] mt-0.5 tabular-nums flex items-center justify-between gap-2">
-                      <span className="truncate">{r.skill_label}</span>
-                      <span>{r.duration_s !== null ? `${r.duration_s}s` : "..."}</span>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          </Card>
-        </div>
-
-        {/* Right: Runner form & output */}
+        {/* Main: Compact Skill selector + runner form & output */}
         <div className="lg:col-span-8 min-w-0 space-y-5">
-          {skillDetail && (
-            <Card className="p-5 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
+          <Card className="p-5 space-y-4">
+            <div className="space-y-3 border-b border-[var(--border)] pb-3.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label
+                  htmlFor="skill-select"
+                  className="text-xs font-medium text-[var(--ink-muted)] shrink-0"
+                >
+                  选择 Skill
+                </label>
+                <select
+                  id="skill-select"
+                  value={selectedId}
+                  onChange={(e) => {
+                    setSelectedId(e.target.value);
+                    setShowSource(false);
+                  }}
+                  disabled={skills.length === 0}
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-sm font-medium focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                >
+                  {skills.length === 0 ? (
+                    <option value="">加载 Skill 列表...</option>
+                  ) : (
+                    groupedSkills.map(([cat, list]) => (
+                      <optgroup key={cat} label={cat}>
+                        {list.map((sk) => (
+                          <option key={sk.id} value={sk.id}>
+                            {sk.label}（/{sk.id}）{sk.is_team ? " · 4视角" : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))
+                  )}
+                </select>
+                {skillDetail && (
+                  <button
+                    onClick={() => setShowSource((v) => !v)}
+                    className="px-2.5 py-1.5 rounded-md border border-[var(--border)] text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                  >
+                    {showSource ? "收起指令原文" : "查看 Skill 指令"}
+                  </button>
+                )}
+              </div>
+
+              {skillDetail && (
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge>{skillDetail.category}</Badge>
@@ -313,15 +255,11 @@ export function SkillsPage({
                     {skillDetail.title}
                   </h3>
                 </div>
-                <button
-                  onClick={() => setShowSource((v) => !v)}
-                  className="px-2.5 py-1 rounded-md border border-[var(--border)] text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
-                >
-                  {showSource ? "收起指令原文" : "查看 Skill 指令"}
-                </button>
-              </div>
+              )}
+            </div>
 
-              {showSource ? (
+            {skillDetail && (
+              showSource ? (
                 <div className="max-h-96 overflow-y-auto p-4 rounded-lg bg-[var(--surface-muted)] border border-[var(--border)]">
                   <MarkdownDoc
                     content={skillDetail.content}
@@ -405,9 +343,9 @@ export function SkillsPage({
                     </div>
                   </div>
                 </div>
-              )}
-            </Card>
-          )}
+              )
+            )}
+          </Card>
 
           {/* Output card */}
           {activeRun && (
@@ -562,12 +500,56 @@ export function SkillsPage({
           {!activeRun && (
             <Card className="p-10 text-center text-sm text-[var(--ink-muted)] space-y-2">
               <Sparkles className="w-6 h-6 text-[var(--accent)] mx-auto opacity-80" />
-              <div>在左侧选定一个 Skill，填入公司名或行业后点击「开始分析」。</div>
+              <div>在上方下拉框选定一个 Skill，填入公司名或行业后点击「开始分析」。</div>
               <div className="text-xs text-[var(--ink-subtle)]">
                 若尚未配置真实 API Key，默认可用 Mock 演示模式体验完整单 Skill 与 4 角色团队并行流程。
               </div>
             </Card>
           )}
+        </div>
+
+        {/* Sidebar / below on mobile: Run history */}
+        <div className="lg:col-span-4 min-w-0">
+          <Card className="overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
+              <History className="w-3.5 h-3.5" />
+              运行历史（local/workbench_runs/）
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border)]">
+              {runs.length === 0 ? (
+                <div className="p-4 text-xs text-[var(--ink-subtle)] text-center">暂无运行记录</div>
+              ) : (
+                runs.map((r) => (
+                  <button
+                    key={r.id}
+                    onClick={() => openHistoryRun(r.id)}
+                    className={`w-full px-4 py-2.5 text-left hover:bg-[var(--surface-muted)] cursor-pointer ${
+                      activeRun?.id === r.id ? "bg-[var(--surface-muted)]" : ""
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium truncate">{r.arguments}</span>
+                      <Badge
+                        tone={
+                          r.status === "done"
+                            ? "accent"
+                            : r.status === "error"
+                            ? "danger"
+                            : "warn"
+                        }
+                      >
+                        {r.status}
+                      </Badge>
+                    </div>
+                    <div className="text-[11px] text-[var(--ink-subtle)] mt-0.5 tabular-nums flex items-center justify-between gap-2">
+                      <span className="truncate">{r.skill_label}</span>
+                      <span>{r.duration_s !== null ? `${r.duration_s}s` : "..."}</span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </Card>
         </div>
       </div>
 
