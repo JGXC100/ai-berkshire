@@ -44,6 +44,11 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 
+if __package__:
+    from ._catalog import load_config as _load_catalog_config, resolve_alias as _resolve_catalog_alias
+else:
+    from _catalog import load_config as _load_catalog_config, resolve_alias as _resolve_catalog_alias
+
 ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE = ROOT / "投资炼丹"
 IMG_DIR = ARCHIVE / "图片"
@@ -59,8 +64,6 @@ ALIASES = {
     "PDD": "拼多多", "Temu": "拼多多", "微信": "腾讯", "淘天": "阿里巴巴", "阿里": "阿里巴巴",
     "可灵": "快手", "Labubu": "泡泡玛特", "理想": "理想汽车", "外卖": "美团",
 }
-# reports/ 下的目录名 → 投资炼丹/ 目录名
-REPORT_DIR_ALIASES = {"MINIMAX": "MiniMax", "Alibaba": "阿里巴巴"}
 
 
 # ---------- 抓取 ----------
@@ -246,7 +249,7 @@ def guess_company(title: str, draft: str | None) -> str:
     if draft and draft.startswith("reports/"):
         parts = draft.split("/")
         if len(parts) > 2:
-            d = REPORT_DIR_ALIASES.get(parts[1], parts[1])
+            d = _resolve_catalog_alias(parts[1], _load_catalog_config())
             if d in existing or d in ORDER:
                 return d
     return "综合"

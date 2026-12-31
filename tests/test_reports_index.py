@@ -20,6 +20,7 @@ class ReportsIndexTest(unittest.TestCase):
         self.repo = Path(self.temp.name)
         (self.repo / "tools").mkdir()
         (self.repo / "reports/_index").mkdir(parents=True)
+        shutil.copy(ROOT / "tools/_catalog.py", self.repo / "tools/_catalog.py")
         shutil.copy(ROOT / "tools/reports_index.py", self.repo / "tools/reports_index.py")
         shutil.copy(ROOT / "reports/_index/config.json", self.repo / "reports/_index/config.json")
         self.write("README.md", "# 测试索引\n")

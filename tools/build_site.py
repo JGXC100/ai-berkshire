@@ -20,8 +20,26 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-import markdown
-from pypinyin import Style, lazy_pinyin
+if __package__:
+    from ._catalog import (
+        DATE_IN_NAME as DATE8,
+        FRONT_RE as FRONT,
+        git_dates as _catalog_git_dates,
+        git_tracked_paths,
+        load_config as _load_catalog_config,
+        parse_front_matter,
+        strip_front_matter,
+    )
+else:
+    from _catalog import (
+        DATE_IN_NAME as DATE8,
+        FRONT_RE as FRONT,
+        git_dates as _catalog_git_dates,
+        git_tracked_paths,
+        load_config as _load_catalog_config,
+        parse_front_matter,
+        strip_front_matter,
+    )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO_URL = "https://github.com/xbtlin/ai-berkshire"
@@ -32,9 +50,7 @@ SITE_NAME = "AI Berkshire 研究阅读"
 GOATCOUNTER = os.environ.get("GOATCOUNTER_CODE", "")
 # 国内主统计：百度统计站点 ID（统计代码里 hm.js? 后面那串 32 位字符）；留空则不加。也可用环境变量 BAIDU_TONGJI_ID。
 BAIDU_TONGJI = os.environ.get("BAIDU_TONGJI_ID", "fb8b18770c2f12915beaa9539754eb5c")
-FRONT = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.S)
 H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
-DATE8 = re.compile(r"(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
 ASSET_EXT = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".csv", ".json", ".txt", ".html"}
 TYPE_ORDER = ["深度系列", "研究", "财报", "估值仓位", "组织管理", "横评对比", "公众号", "筛选", "底稿"]
 NOISE_BUCKETS = {"筛选池"}
@@ -45,8 +61,7 @@ def sh(args):
 
 
 def tracked(prefix):
-    out = subprocess.check_output(["git", "ls-files", "-z", "--", prefix], cwd=ROOT)
-    return [p for p in out.decode("utf-8", "replace").split("\0") if p]
+    return sorted(git_tracked_paths(prefix, root=ROOT))
 
 
 def page_id(path):
@@ -65,6 +80,7 @@ def initial(name):
     if re.match(r"[A-Za-z]", c):
         return c.upper()
     if re.match(r"[一-鿿]", c):
+        from pypinyin import Style, lazy_pinyin
         return lazy_pinyin(c, style=Style.FIRST_LETTER)[0].upper()
     return "#"
 
@@ -97,7 +113,9 @@ def available(path):
 
 def collect():
     items = []
-    idx = json.load(open(os.path.join(ROOT, "reports", "index.json"), encoding="utf-8"))
+    last_dates, ts_map = _catalog_git_dates(root=ROOT)
+    with open(os.path.join(ROOT, "reports", "index.json"), encoding="utf-8") as fh:
+        idx = json.load(fh)
     for r in idx["reports"]:
         if not available(r["path"]):
             continue
@@ -121,37 +139,37 @@ def collect():
             parts = p.split("/")
             bucket, group = ("专题", parts[1] if len(parts) > 2 else "研究总览")
         text = read(p)
-        m = H1.search(FRONT.sub("", text))
+        m = H1.search(strip_front_matter(text))
         items.append({"title": (m.group(1).strip() if m else "%s 导读" % group), "path": p,
                       "bucket": bucket, "group": group, "series": "", "type": "导读",
-                      "date": git_date(p)})
+                      "date": last_dates.get(p, "")})
     for p in tracked("筛选公司/"):
         if not p.endswith(".md"):
             continue
         parts = p.split("/")
         group = parts[1] if len(parts) > 2 else "筛选公司"
         text = read(p)
-        m = H1.search(FRONT.sub("", text))
+        m = H1.search(strip_front_matter(text))
         name = os.path.basename(p)[:-3]
         dm = DATE8.search(name)
         items.append({"title": m.group(1).strip() if m else name, "path": p, "bucket": "筛选池",
                       "group": group, "series": "", "type": "筛选",
-                      "date": "%s-%s-%s" % dm.groups() if dm else git_date(p)})
+                      "date": "%s-%s-%s" % dm.groups() if dm else last_dates.get(p, "")})
     for p in tracked("docs/"):
         if not p.endswith(".md") or os.path.basename(p) in ("ROADMAP.md", "README.md"):
             continue
         text = read(p)
-        m = H1.search(FRONT.sub("", text))
+        m = H1.search(strip_front_matter(text))
         items.append({"title": m.group(1).strip() if m else os.path.basename(p)[:-3], "path": p,
                       "bucket": "专题", "group": "随笔与综述", "series": "", "type": "研究",
-                      "date": git_date(p)})
+                      "date": last_dates.get(p, "")})
     for p in tracked("投资炼丹/"):
         if not p.endswith(".md") or p.endswith("README.md"):
             continue
         parts = p.split("/")
         group = parts[1] if len(parts) > 2 else "其他"
         text = read(p)
-        m = H1.search(FRONT.sub("", text))
+        m = H1.search(strip_front_matter(text))
         name = os.path.basename(p)[:-3]
         dm = DATE8.match(name)
         date = "%s-%s-%s" % dm.groups() if dm else ""
@@ -159,8 +177,7 @@ def collect():
         pub = re.search(r"发表标题：(.+)", text)
         if pub:
             title = pub.group(1).strip()
-        front = FRONT.match(text)
-        metadata = dict(re.findall(r"^(wechat_status|source_report):\s*(.+)$", front.group(0), re.M)) if front else {}
+        metadata, _ = parse_front_matter(text.splitlines()[:40])
         items.append({"title": title, "path": p, "bucket": "公众号发表", "group": group,
                       "series": "", "type": "公众号", "date": date,
                       "status": metadata.get("wechat_status", ""), "source_report": metadata.get("source_report", "")})
@@ -168,13 +185,12 @@ def collect():
         if not p.endswith(".md"):
             continue
         text = read(p)
-        m = H1.search(FRONT.sub("", text))
+        m = H1.search(strip_front_matter(text))
         name = os.path.basename(p)[:-3]
         dm = DATE8.search(name)
-        date = "%s-%s-%s" % dm.groups() if dm else git_date(p)
+        date = "%s-%s-%s" % dm.groups() if dm else last_dates.get(p, "")
         items.append({"title": m.group(1).strip() if m else name, "path": p, "bucket": "实盘记录",
                       "group": "实盘记录", "series": "", "type": "实盘", "date": date})
-    ts_map = git_added_ts()
     for it in items:
         it["id"] = page_id(it["path"])
         it["url"] = "r/%s.html" % it["id"]
@@ -281,27 +297,13 @@ def curate(items):
 
 
 def git_date(path):
-    try:
-        out = sh(["git", "log", "-1", "--format=%cs", "--", path]).strip()
-        return out
-    except subprocess.CalledProcessError:
-        return ""
+    last_dates, _ = _catalog_git_dates(root=ROOT)
+    return last_dates.get(path, "")
 
 
 def git_added_ts():
     """一次遍历拿到每个文件首次入库的提交时间戳，使同日报告严格按入库时间倒排。"""
-    first_ts = {}
-    try:
-        raw = sh(["git", "-c", "core.quotePath=false", "log", "--pretty=format:__T__%ct", "--name-only"])
-    except subprocess.CalledProcessError:
-        return first_ts
-    cur = 0
-    for line in raw.splitlines():
-        if line.startswith("__T__"):
-            s = line[5:].strip()
-            cur = int(s) if s.isdigit() else 0
-        elif line.strip():
-            first_ts[line] = cur
+    _, first_ts = _catalog_git_dates(root=ROOT)
     return first_ts
 
 
@@ -689,7 +691,8 @@ def render_math(text):
 
 
 def convert(it, by_path, out_dir):
-    text = FRONT.sub("", read(it["path"]))
+    import markdown
+    text = strip_front_matter(read(it["path"]))
     m1 = H1.search(text)
     if m1 and (m1.start() < 1500 or m1.group(1).strip() == it["title"]):
         text = text[:m1.start()] + text[m1.end():]
@@ -746,15 +749,12 @@ def write(out_dir, rel_path, content):
         f.write(content)
 
 
-def build(out_dir):
-    items = curate(collect())
-    by_path = {i["path"]: i for i in items}
-    if os.path.isdir(out_dir):
-        shutil.rmtree(out_dir)
-    os.makedirs(out_dir)
-    write(out_dir, "style.css", CSS)
-    write(out_dir, ".nojekyll", "")
+def _load_title_aliases():
+    cfg_path = os.path.join(ROOT, "reports", "_index", "config.json")
+    return _load_catalog_config(cfg_path).get("title_aliases") or {}
 
+
+def _group_items(items):
     companies = defaultdict(list)
     topics = defaultdict(list)
     screens = defaultdict(list)
@@ -777,8 +777,7 @@ def build(out_dir):
             months[it["date"][:7]].append(it)
         types[it["type"]].append(it)
 
-    # 专题目录里写单家公司的报告（如七姐妹逐家报告），同时挂到对应公司页
-    alias = {"谷歌": "Google", "Alphabet": "Google", "特斯拉": "Tesla", "Amazon": "亚马逊", "微软": "微软", "苹果": "苹果", "贵州茅台": "茅台"}
+    alias = _load_title_aliases()
     names = sorted(set(companies) | set(alias), key=len, reverse=True)
     for it in items:
         if it["bucket"] not in ("专题",):
@@ -799,7 +798,6 @@ def build(out_dir):
     for c in companies:
         companies[c].sort(key=lambda x: (x["date"] or "", x.get("_ts", 0), x["path"]), reverse=True)
 
-    # 专题显示名：优先用目录 README 的标题
     tname = {}
     for it in items:
         if os.path.basename(it["path"]) != "README.md":
@@ -811,24 +809,10 @@ def build(out_dir):
                 topics[it["group"]].remove(it)
                 topics[d].append(it)
                 it["group"] = d
-    disp = lambda g: tname.get(g, g)
+    return companies, topics, screens, wechat, months, types, tname
 
-    comp_url = {c: "companies/%s/index.html" % slug(c) for c in companies}
-    topic_url = {t: "topics/%s/index.html" % slug(t) for t in topics}
-    screen_url = {s: "screens/%s/index.html" % slug(s) for s in screens}
 
-    def group_link(it, depth):
-        rel = "../" * depth
-        if it["bucket"] in ("公司", "公众号发表") and it["group"] in comp_url:
-            return '<a href="%s%s">%s</a>' % (rel, comp_url[it["group"]], html.escape(it["group"]))
-        if it["bucket"] == "筛选池" and it["group"] in screen_url:
-            return '<a href="%s%s">%s</a>' % (rel, screen_url[it["group"]], html.escape(it["group"]))
-        g = "实盘记录" if it["bucket"] == "实盘记录" else it["group"]
-        if g in topic_url:
-            return '<a href="%s%s">%s</a>' % (rel, topic_url[g], html.escape(disp(g)))
-        return html.escape(disp(g))
-
-    # 报告页
+def _write_report_pages(items, by_path, out_dir, companies, topics, screens, comp_url, topic_url, screen_url, group_link):
     for it in items:
         body, toc = convert(it, by_path, out_dir)
         same = [x for x in (companies.get(it["group"]) or topics.get(it["group"]) or screens.get(it["group"]) or [])
@@ -860,7 +844,10 @@ def build(out_dir):
         page = '<div class="layout"><div>%s<article>%s</article>%s</div>%s</div>' % (head, body, tail, side)
         write(out_dir, it["url"], shell(it["title"], page, 1, crumb, main_class="doc", progress=True, page=it["url"]))
 
-    # 公司索引与公司页
+
+def _write_company_pages(out_dir, companies, comp_url):
+    from pypinyin import lazy_pinyin
+
     def company_page(name, rows):
         groups = defaultdict(list)
         for r in rows:
@@ -891,8 +878,10 @@ def build(out_dir):
             '<li><a href="../%s">%s</a><div class="meta">%d 篇 · 最近 %s</div></li>' % (
                 comp_url[c], html.escape(c), len(companies[c]), companies[c][0]["date"] or "—") for c in names))
     write(out_dir, "companies/index.html", shell("按公司", body, 1, section="公司"))
+    return top
 
-    # 专题
+
+def _write_topic_date_type_pages(out_dir, topics, screens, months, types, topic_url, screen_url, disp):
     def simple_group_page(name, rows, depth, crumb):
         by_series = defaultdict(list)
         for r in rows:
@@ -919,7 +908,6 @@ def build(out_dir):
         for s in sorted(screens, key=lambda s: screens[s][0]["date"] or "", reverse=True))
     write(out_dir, "topics/index.html", shell("专题", body, 1, section="专题"))
 
-    # 时间
     years = defaultdict(list)
     for m in months:
         years[m[:4]].append(m)
@@ -937,7 +925,6 @@ def build(out_dir):
         write(out_dir, "dates/%s.html" % m, shell("%s 年 %d 月" % (m[:4], int(m[5:])), body, 1,
                                                    '<a href="../index.html">首页</a> › <a href="index.html">时间</a>'))
 
-    # 类型
     tlist = [t for t in TYPE_ORDER if t in types] + [t for t in types if t not in TYPE_ORDER]
     body = "<h1>按类型</h1><div class=\"grid\">%s</div>" % "".join(
         '<a class="btn" href="%s.html">%s %d</a>' % (slug(t), html.escape(t), len(types[t])) for t in tlist)
@@ -951,7 +938,8 @@ def build(out_dir):
             body += "<details><summary>筛选池与召回池（%d）</summary>%s</details>" % (len(noise), ul(noise, 1))
         write(out_dir, "types/%s.html" % slug(t), shell(t, body, 1, '<a href="../index.html">首页</a> › <a href="index.html">类型</a>'))
 
-    # 公众号发表
+
+def _write_wechat_search_about(out_dir, items, companies, wechat):
     wrows = sorted((r for rows in wechat.values() for r in rows), key=lambda r: (r["date"], r.get("_ts", 0)), reverse=True)
     ready = [r for r in wrows if r.get("status") == "待发布"]
     published = [r for r in wrows if r.get("status") != "待发布"]
@@ -961,7 +949,6 @@ def build(out_dir):
     body += "<h2>已发表</h2>" + ul(published, 1)
     write(out_dir, "wechat/index.html", shell("公众号", body, 1, section="公众号"))
 
-    # 搜索
     sdata = []
     for i in items:
         sdata.append({"t": i["title"], "g": i["group"], "k": i["type"], "d": i["date"], "u": i["url"]})
@@ -983,17 +970,16 @@ def build(out_dir):
             "fetch('search.json').then(function(r){return r.json()}).then(function(d){D=d;document.getElementById('q').addEventListener('input',run);run()});</script>")
     write(out_dir, "search.html", shell("搜索", body, 0, section="搜索"))
 
-    # 关于页与公众号二维码
     qr_dst = os.path.join(out_dir, "files", "assets", "wechat-qr.png")
     os.makedirs(os.path.dirname(qr_dst), exist_ok=True)
     with open(qr_dst, "wb") as fh:
         fh.write(open(os.path.join(ROOT, "assets", "wechat-qr.png"), "rb").read()
                  if os.path.isfile(os.path.join(ROOT, "assets", "wechat-qr.png")) else blob("assets/wechat-qr.png"))
-    n_wechat = len(published)
-    write(out_dir, "about.html", shell("关于", about_page(len(items), len(companies), n_wechat,
+    write(out_dir, "about.html", shell("关于", about_page(len(items), len(companies), len(published),
                                                          items[0]["date"] if items else "—"), 0, section="关于"))
 
-    # 首页
+
+def _write_home_and_feed(out_dir, items, companies, top, comp_url, topic_url, screen_url, disp):
     pool, seen_titles = [], set()
     for i in items:
         tkey = re.sub(r"\s+", "", i["title"])
@@ -1037,7 +1023,6 @@ def build(out_dir):
     write(out_dir, "index.html", shell("首页", '<div class="hero">' + body + "</div>", 0, section="首页"))
     write(out_dir, "404.html", shell("没有这一页", "<h1>没有这一页</h1><p><a href=\"index.html\">回首页</a></p>", 0))
 
-    # RSS
     feed_items = [i for i in items if i["bucket"] not in NOISE_BUCKETS][:50]
     base = "https://xbtlin.github.io/ai-berkshire/"
     rss = ['<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>%s</title><link>%s</link><description>投资研究报告</description>' % (SITE_NAME, base)]
@@ -1049,9 +1034,41 @@ def build(out_dir):
     rss.append("</channel></rss>")
     write(out_dir, "feed.xml", "".join(rss))
 
-    # 原帖阅读器直接加载来源站点；页面本身只包含来源索引与辅助摘要。
     if available("reader/duan-popmart.html"):
         write(out_dir, "duan-popmart.html", read("reader/duan-popmart.html"))
+
+
+def build(out_dir):
+    items = curate(collect())
+    by_path = {i["path"]: i for i in items}
+    if os.path.isdir(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
+    write(out_dir, "style.css", CSS)
+    write(out_dir, ".nojekyll", "")
+
+    companies, topics, screens, wechat, months, types, tname = _group_items(items)
+    disp = lambda g: tname.get(g, g)
+    comp_url = {c: "companies/%s/index.html" % slug(c) for c in companies}
+    topic_url = {t: "topics/%s/index.html" % slug(t) for t in topics}
+    screen_url = {s: "screens/%s/index.html" % slug(s) for s in screens}
+
+    def group_link(it, depth):
+        rel = "../" * depth
+        if it["bucket"] in ("公司", "公众号发表") and it["group"] in comp_url:
+            return '<a href="%s%s">%s</a>' % (rel, comp_url[it["group"]], html.escape(it["group"]))
+        if it["bucket"] == "筛选池" and it["group"] in screen_url:
+            return '<a href="%s%s">%s</a>' % (rel, screen_url[it["group"]], html.escape(it["group"]))
+        g = "实盘记录" if it["bucket"] == "实盘记录" else it["group"]
+        if g in topic_url:
+            return '<a href="%s%s">%s</a>' % (rel, topic_url[g], html.escape(disp(g)))
+        return html.escape(disp(g))
+
+    _write_report_pages(items, by_path, out_dir, companies, topics, screens, comp_url, topic_url, screen_url, group_link)
+    top = _write_company_pages(out_dir, companies, comp_url)
+    _write_topic_date_type_pages(out_dir, topics, screens, months, types, topic_url, screen_url, disp)
+    _write_wechat_search_about(out_dir, items, companies, wechat)
+    _write_home_and_feed(out_dir, items, companies, top, comp_url, topic_url, screen_url, disp)
 
     print("生成 %d 篇报告页，%d 家公司，%d 个专题，%d 个月份 -> %s" % (len(items), len(companies), len(topics) + len(screens), len(months), out_dir))
 

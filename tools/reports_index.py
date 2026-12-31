@@ -20,13 +20,38 @@ import subprocess
 import sys
 from collections import defaultdict, OrderedDict
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPORTS = os.path.join(ROOT, "reports")
-CONFIG = os.path.join(REPORTS, "_index", "config.json")
-
-DATE_IN_NAME = re.compile(r"(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
-DATE_IN_BODY = re.compile(r"(20[2-3]\d)[-/年](\d{1,2})[-/月](\d{1,2})")
-H1 = re.compile(r"^#\s+(.+?)\s*$")
+if __package__:
+    from ._catalog import (
+        CONFIG,
+        DATE_IN_BODY,
+        DATE_IN_NAME,
+        H1,
+        REPORTS,
+        ROOT,
+        bucket_of,
+        display_name,
+        git_dates as _catalog_git_dates,
+        git_tracked_paths,
+        is_draft,
+        load_config as _catalog_load_config,
+        parse_front_matter,
+    )
+else:
+    from _catalog import (
+        CONFIG,
+        DATE_IN_BODY,
+        DATE_IN_NAME,
+        H1,
+        REPORTS,
+        ROOT,
+        bucket_of,
+        display_name,
+        git_dates as _catalog_git_dates,
+        git_tracked_paths,
+        is_draft,
+        load_config as _catalog_load_config,
+        parse_front_matter,
+    )
 
 # 报告类型：按顺序匹配，先命中先算
 TYPE_RULES = [
@@ -42,62 +67,17 @@ TYPE_RULES = [
 
 
 def load_config():
-    with open(CONFIG, encoding="utf-8") as f:
-        return json.load(f)
+    return _catalog_load_config(CONFIG)
 
 
 def git_report_paths():
     """Git 暂存区里的路径；不把尚未加入提交的本地稿件发布到索引。"""
-    try:
-        raw = subprocess.check_output(
-            ["git", "ls-files", "--cached", "-z", "--", "reports/"],
-            cwd=ROOT, stderr=subprocess.DEVNULL)
-        # git add -N 会出现在 ls-files 中，但实际内容不会进入下一次提交。
-        intent = subprocess.check_output(
-            ["git", "diff", "--name-only", "--diff-filter=A", "-z", "--", "reports/"],
-            cwd=ROOT, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise RuntimeError("无法读取 Git 暂存区，已停止生成，避免发布未提交的本地文件") from exc
-    paths = {os.fsdecode(p) for p in raw.split(b"\0") if p}
-    return paths - {os.fsdecode(p) for p in intent.split(b"\0") if p}
+    return git_tracked_paths("reports/", root=ROOT)
 
 
 def git_dates():
     """一次遍历拿到每个文件的最近提交日期与首次入库时间戳。"""
-    out, first_ts = {}, {}
-    try:
-        raw = subprocess.check_output(
-            ["git", "-c", "core.quotePath=false", "log",
-             "--pretty=format:__D__%ad|%ct", "--date=short", "--name-only"],
-            cwd=ROOT, stderr=subprocess.DEVNULL,
-        ).decode("utf-8", "replace")
-    except Exception:
-        return out, first_ts
-    cur_d, cur_ts = None, 0
-    for line in raw.splitlines():
-        if line.startswith("__D__"):
-            parts = line[5:].strip().split("|", 1)
-            cur_d = parts[0]
-            cur_ts = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-        elif line.strip() and cur_d:
-            if line not in out:
-                out[line] = cur_d
-            first_ts[line] = cur_ts
-    return out, first_ts
-
-
-def parse_front_matter(lines):
-    """极简 YAML front-matter 解析，只认首行 --- 到次个 --- 之间的 key: value。"""
-    if not lines or lines[0].strip() != "---":
-        return {}, 0
-    meta = {}
-    for i, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            return meta, i + 1
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip().strip("\"'")
-    return {}, 0
+    return _catalog_git_dates(root=ROOT)
 
 
 def read_head(path, n=40):
@@ -120,25 +100,6 @@ def guess_type(name, relpath):
     return "研究"
 
 
-def is_draft(relr, cfg):
-    """中间产物判定：证据、审计、复算、底稿等不进人读索引。规则见 config.json 的 drafts。"""
-    rules = cfg.get("drafts") or {}
-    parts = relr.split("/")
-    stem = re.sub(r"\.md$", "", parts[-1])
-    if "公众号" in stem:
-        return False
-    dirs = [d.lower() for d in parts[:-1]]
-    draft_dirs = {d.lower() for d in rules.get("dirs", [])}
-    if any(d in draft_dirs for d in dirs):
-        return True
-    for d in parts[:-1]:
-        base = display_name(d)
-        if any(base.endswith(suf) for suf in rules.get("dir_suffixes", [])):
-            return True
-    stem = display_name(stem).lower()
-    return any(re.search(pat, stem) for pat in rules.get("file_patterns", []))
-
-
 def guess_date(meta, filename, parent, head, gitmap, relpath):
     if meta.get("date"):
         d = meta["date"].replace("/", "-")
@@ -156,19 +117,6 @@ def guess_date(meta, filename, parent, head, gitmap, relpath):
     if relpath in gitmap:
         return gitmap[relpath], "git"
     return "", "缺失"
-
-
-def bucket_of(top, cfg):
-    top = cfg["aliases"].get(top, top)
-    if top in cfg["screens"]:
-        return "筛选池", top
-    if top in cfg["themes"]:
-        return "专题", top
-    if top in cfg["masters"]:
-        return "大师研究", top
-    if top in cfg["other"]:
-        return "其他", top
-    return "公司", top
 
 
 def collect(cfg, git_info):
@@ -228,10 +176,6 @@ def collect(cfg, git_info):
             ]))
     items.sort(key=lambda x: (x["date"], first_ts.get(x["path"], 99999999999), x["path"]), reverse=True)
     return items, sorted(unknown_dirs), sorted(excluded)
-
-
-def display_name(name):
-    return re.sub(r"-20[2-3]\d[01]\d[0-3]\d$", "", name) or name
 
 
 UNSAFE = {"%": "%25", " ": "%20", "(": "%28", ")": "%29", "#": "%23", "?": "%3F",

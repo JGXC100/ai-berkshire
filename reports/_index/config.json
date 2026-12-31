@@ -33,6 +33,15 @@
     "DapuStor": "大普微",
     "泡泡玛特深度研究-20261019": "泡泡玛特"
   },
+  "title_aliases": {
+    "谷歌": "Google",
+    "Alphabet": "Google",
+    "特斯拉": "Tesla",
+    "Amazon": "亚马逊",
+    "微软": "微软",
+    "苹果": "苹果",
+    "贵州茅台": "茅台"
+  },
   "companies": [
     "ADP",
     "Accenture",
