@@ -58,8 +58,10 @@ def main():
                    or t["eval"]["verdict"] != "REJECT" for t in smoke["tasks"])):
         print("模拟残缺报告未被正确拦截", file=sys.stderr)
         return 1
-    audit = sum(len(json.loads((runner.EVALS_DIR / f"audit-{split}.json").read_text(encoding="utf-8")))
-                for split in ("dev", "validation"))
+    audit = 0
+    for split in ("dev", "validation"):
+        raw = json.loads((runner.EVALS_DIR / f"audit-{split}.json").read_text(encoding="utf-8"))
+        audit += len(raw["cases"] if isinstance(raw, dict) else raw)
     counts = {
         "unit_tests": results.testsRun, "audit_cases": audit,
         "numeric_fields": sum(map(len, numeric.CHECKS.values())),

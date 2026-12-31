@@ -18,22 +18,24 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from itertools import islice
 import json
 from pathlib import Path
-import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 EVALS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EVALS_DIR.parent
-if str(EVALS_DIR) not in sys.path:
-    sys.path.insert(0, str(EVALS_DIR))
+TOOLS_DIR = REPO_ROOT / "tools"
+for _p in (EVALS_DIR, TOOLS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import forecast
 import numeric
 import reliability
+import report_audit
 import rsi
 from adapters import AdapterError, parse_judge_panel, resolve_judge_model
 from checks_l1 import load_privacy_terms
-from judge_l2 import compare_reports_pairwise, evaluate_report, full_report
+from judge_l2 import JudgeSpec, compare_reports_pairwise, evaluate_report, full_report
 from runner import RUNS_DIR, run_benchmark
 
 
@@ -92,6 +94,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     terms = load_privacy_terms(Path(args.privacy_terms) if args.privacy_terms else None)
     audit_path = Path(args.audit_json) if args.audit_json else None
     panel = parse_judge_panel(args.judge_panel)
+    spec = JudgeSpec(
+        backend=args.judge_backend,
+        model=resolve_judge_model(args.judge_backend, args.judge_model),
+        effort=args.judge_effort,
+        panel=tuple(panel) if panel else None,
+        timeout=args.timeout,
+    )
 
     res = evaluate_report(
         report_text=text,
@@ -103,11 +112,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         fact_anchors=anchors,
         l1_only=args.l1_only,
         fast=args.fast or not text.strip(),
-        judge_backend=args.judge_backend,
-        judge_model=resolve_judge_model(args.judge_backend, args.judge_model),
-        judge_effort=args.judge_effort,
-        judge_panel=panel,
-        timeout=args.timeout,
+        judge_spec=spec,
     )
     if args.output_json:
         Path(args.output_json).write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -142,6 +147,14 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             full_report(text)
     digest = reliability.calibration_hash(manifest, texts.values())
 
+    spec = JudgeSpec(
+        backend=args.judge_backend,
+        model=model,
+        effort=args.judge_effort,
+        panel=tuple(panel) if panel else None,
+        timeout=args.timeout,
+    )
+
     def _eval_case(case: Dict[str, Any]) -> Dict[str, Any]:
         text = texts[case["id"]]
         # 严格盲测：绝不把 manifest.note 传给裁判，彻底杜绝标签泄露！
@@ -153,11 +166,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             fact_anchors=case.get("fact_anchors"),
             task_context=None,
             l1_only=args.l1_only,
-            judge_backend=args.judge_backend,
-            judge_model=model,
-            judge_effort=args.judge_effort,
-            judge_panel=panel,
-            timeout=args.timeout,
+            judge_spec=spec,
         )
         return {"case": case, "result": res}
 
@@ -403,9 +412,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
-    """运行 report_audit.py CLI 回归测试集。"""
+    """进程内运行 report_audit.compute_verdict 回归测试集（零子进程、零 stdout 抓取）。"""
     splits = ["dev", "validation"] if args.split == "all" else [args.split]
-    cli_path = REPO_ROOT / "tools" / "report_audit.py"
     total = 0
     passed = 0
     for sp in splits:
@@ -417,27 +425,21 @@ def cmd_audit(args: argparse.Namespace) -> int:
             rows = c.get("rows", c.get("results", []))
             expected_verdict = c.get("expected", c.get("expected_verdict"))
             expected_exit = int(c.get("expected_exit", 0 if expected_verdict == "PASS" else 1))
-            proc = subprocess.run(
-                [sys.executable, "-B", str(cli_path), "verdict", "--results", json.dumps(rows, ensure_ascii=False), "--output-json"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=30,
-            )
-            ok = proc.returncode == expected_exit
             got_verdict = None
-            if "\n{" in proc.stdout:
-                try:
-                    got_verdict = json.loads(proc.stdout[proc.stdout.index("\n{") + 1:]).get("verdict")
-                except Exception:
-                    got_verdict = None
+            try:
+                outcome = report_audit.compute_verdict(rows)
+                got_verdict = outcome["verdict"]
+                got_exit = 0 if got_verdict == "PASS" else 1
+            except ValueError:
+                got_exit = 2
+            ok = got_exit == expected_exit
             if expected_verdict is not None:
                 ok = ok and (got_verdict == expected_verdict)
             if ok:
                 passed += 1
             else:
                 print(
-                    f"  FAIL [{sp}/{c['id']}]: exit={proc.returncode}(exp {expected_exit}) verdict={got_verdict}(exp {expected_verdict})",
+                    f"  FAIL [{sp}/{c['id']}]: exit={got_exit}(exp {expected_exit}) verdict={got_verdict}(exp {expected_verdict})",
                     file=sys.stderr,
                 )
     print(f"report_audit 回归校验：{passed}/{total} 通过")
@@ -538,7 +540,7 @@ def _dispatch(argv: Optional[List[str]] = None) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     try:
         return _dispatch(argv)
-    except (AdapterError, ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+    except (AdapterError, ValueError, OSError, KeyError, TypeError) as exc:
         print(f"评测无效：{exc}", file=sys.stderr)
         return 2
 

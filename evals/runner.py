@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numeric
 from reliability import benchmark_hash, judge_config, sha
 from adapters import AdapterError, TimeoutAdapterError, all_same_family, call_llm, call_with_retry
-from judge_l2 import MAX_REPORT_CHARS, evaluate_report, load_rubric_config
+from judge_l2 import JudgeSpec, MAX_REPORT_CHARS, evaluate_report, load_rubric_config
 
 EVALS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EVALS_DIR.parent
@@ -160,6 +160,13 @@ def run_benchmark(
     if numbers and track != "pack":
         raise ValueError("核算附页仅支持闭卷轨道")
     protocol = benchmark_hash()
+    spec = JudgeSpec(
+        backend=judge_backend,
+        model=judge_model,
+        effort=judge_effort,
+        panel=tuple(judge_panel) if judge_panel else None,
+        timeout=judge_timeout,
+    )
     config = judge_config(judge_backend, judge_model, judge_panel, judge_effort, judge_timeout)
     ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     safe_label = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in label).strip("-") or "run"
@@ -279,11 +286,7 @@ def run_benchmark(
                     deep_checkpoints=task.get("deep_checkpoints"),
                     task_context=context,
                     l1_only=False,
-                    judge_backend=judge_backend,
-                    judge_model=judge_model,
-                    judge_effort=judge_effort,
-                    judge_panel=judge_panel,
-                    timeout=judge_timeout,
+                    judge_spec=spec,
                 )
                 eval_res["exec_status"] = "OK"
             except Exception as exc:

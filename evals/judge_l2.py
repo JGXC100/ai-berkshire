@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -25,6 +26,21 @@ GROUP_TITLES = {
     "logic": "逻辑、反方论证与投研深度裁判",
     "style": "信息密度、文风与发表规范裁判",
 }
+
+
+@dataclass(frozen=True)
+class JudgeSpec:
+    """Normalized judge configuration passed across run_eval, runner, and judge_l2."""
+    backend: str = "agy"
+    model: Optional[str] = None
+    effort: str = "medium"
+    panel: Optional[Tuple[Tuple[str, Optional[str]], ...]] = None
+    timeout: int = 180
+
+
+def quote_bar(s_max_per_item: int) -> int:
+    """Minimum depth-item score requiring a verified verbatim quote."""
+    return 4 if s_max_per_item >= 5 else 3
 
 
 def load_rubric_config() -> Dict[str, Any]:
@@ -135,7 +151,7 @@ def _build_group_prompt(
     task_context: Optional[str] = None,
     retry_note: Optional[str] = None,
 ) -> Tuple[str, str]:
-    quote_s_bar = 4 if s_max_per_item >= 5 else 3
+    quote_s_bar = quote_bar(s_max_per_item)
     system_prompt = (
         f"你是 AI Berkshire 价值投资研究项目的独立自动化评审专家，当前角色：{GROUP_TITLES[group]}。\n"
         "你的职责是严格依据给定 Rubric 逐条审阅待测报告，只输出合法 JSON，禁止输出 JSON 以外的解释文字。\n"
@@ -225,7 +241,7 @@ def _judge_one_group(
     if not rubrics:
         return {"items": {}, "duration_s": 0.0, "usage": {}, "cost_usd": None}
 
-    quote_s_bar = 4 if s_max_per_item >= 5 else 3
+    quote_s_bar = quote_bar(s_max_per_item)
     retry_note: Optional[str] = None
     total_dur = 0.0
     total_cost = 0.0
@@ -291,31 +307,58 @@ def _validate_group(items, rubrics, report, max_score, quote_bar):
         raise AdapterError(f"条目不匹配，缺少 {missing} 或有额外条目")
     cleaned = {}
     norm_report = _normalize_for_quote(report)
+def validate_vote_item(
+    rule: Dict[str, Any],
+    raw: Any,
+    norm_report: str,
+    max_score: int,
+    qbar: int,
+    *,
+    require_reason: bool = True,
+    l1_failed: bool = False,
+    error_cls: type = AdapterError,
+) -> Dict[str, Any]:
+    """Validate one rubric vote item using the single quote_bar and status policy."""
+    rid = rule["id"]
+    if not isinstance(raw, dict):
+        raise error_cls(f"{rid} 投票格式无效")
+    reason = raw.get("reason")
+    if require_reason and (not isinstance(reason, str) or not reason.strip()):
+        raise error_cls(f"{rid} 缺少理由")
+    quote = raw.get("quote") or ""
+    if not isinstance(quote, str):
+        raise error_cls(f"{rid} 引文格式无效")
+    entry = {
+        "reason": reason.strip() if isinstance(reason, str) else "",
+        "quote": quote.strip(),
+        "quote_verified": _matches_quote(quote, norm_report),
+    }
+    if rule["tier"] == "S":
+        score = raw.get("score")
+        if type(score) not in (int, float) or score not in range(max_score + 1):
+            raise error_cls(f"{rid} 分数须为 0–{max_score} 的整数")
+        entry["score"] = int(score)
+        need_quote = score >= qbar
+    else:
+        status = str(raw.get("status", "")).strip().upper()
+        if status not in ("PASS", "FAIL") and not (rid == "R-Q02" and status == "N/A"):
+            raise error_cls(f"{rid} 状态无效")
+        entry["status"] = status
+        need_quote = status == "FAIL" and not l1_failed
+    if need_quote and not entry["quote_verified"]:
+        raise error_cls(f"{rid} 引文无法在正文中核对")
+    return entry
+
+
+def _validate_group(items, rubrics, report, max_score, qbar):
+    expected = {r["id"] for r in rubrics}
+    if not isinstance(items, dict) or set(items) != expected:
+        missing = sorted(expected - set(items if isinstance(items, dict) else {}))
+        raise AdapterError(f"条目不匹配，缺少 {missing} 或有额外条目")
+    cleaned = {}
+    norm_report = _normalize_for_quote(report)
     for r in rubrics:
-        rid = r["id"]
-        raw = items[rid]
-        if not isinstance(raw, dict) or not isinstance(raw.get("reason"), str) or not raw["reason"].strip():
-            raise AdapterError(f"{rid} 缺少理由")
-        quote = raw.get("quote") or ""
-        if not isinstance(quote, str):
-            raise AdapterError(f"{rid} 引文格式无效")
-        entry = {"reason": raw["reason"].strip(), "quote": quote.strip(),
-                 "quote_verified": _matches_quote(quote, norm_report)}
-        if r["tier"] == "S":
-            score = raw.get("score")
-            if type(score) not in (int, float) or score not in range(max_score + 1):
-                raise AdapterError(f"{rid} 分数须为 0–{max_score} 的整数")
-            entry["score"] = int(score)
-            need_quote = score >= quote_bar
-        else:
-            status = str(raw.get("status", "")).strip().upper()
-            if status not in ("PASS", "FAIL") and not (rid == "R-Q02" and status == "N/A"):
-                raise AdapterError(f"{rid} 状态无效")
-            entry["status"] = status
-            need_quote = status == "FAIL"
-        if need_quote and not entry["quote_verified"]:
-            raise AdapterError(f"{rid} 引文无法在正文中核对")
-        cleaned[rid] = entry
+        cleaned[r["id"]] = validate_vote_item(r, items[r["id"]], norm_report, max_score, qbar)
     return cleaned
 
 
@@ -505,7 +548,14 @@ def evaluate_report(
     judge_panel: Optional[List[Tuple[str, Optional[str]]]] = None,
     timeout: int = 180,
     fast: bool = False,
+    judge_spec: Optional[JudgeSpec] = None,
 ) -> Dict[str, Any]:
+    if judge_spec is not None:
+        judge_backend = judge_spec.backend
+        judge_model = judge_spec.model
+        judge_effort = judge_spec.effort
+        judge_panel = list(judge_spec.panel) if judge_spec.panel is not None else None
+        timeout = judge_spec.timeout
     rubric_cfg = load_rubric_config()
     profiles_cfg = load_profiles_config()
     use_profile = profile or detect_profile(report_path, report_text)

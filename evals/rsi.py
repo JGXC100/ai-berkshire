@@ -14,8 +14,8 @@ import reliability as rel
 import runner
 from adapters import require_independent_families
 from checks_l1 import run_l1_checks
-from judge_l2 import (MAX_REPORT_CHARS, active_rubrics_for_profile, compute_score, load_profiles_config,
-                      load_rubric_config, verify_quote)
+from judge_l2 import (MAX_REPORT_CHARS, _normalize_for_quote, active_rubrics_for_profile, compute_score,
+                      load_profiles_config, load_rubric_config, quote_bar, validate_vote_item)
 
 POLICY = {"min_rounds": 2, "min_mean_gain": 2.0, "max_task_drop": 5.0}
 EXIT = {"REVIEW": 0, "HOLD": 1, "BLOCK": 1, "INVALID": 2}
@@ -85,22 +85,20 @@ def _score(task, record, raw):
     minimum = load_profiles_config()["profiles"][profile]["min_chars"]
     checks = run_l1_checks(body, profile, min_chars=minimum)["checks"]
     votes = {}
+    norm_body = _normalize_for_quote(body)
+    s_max = cfg["scoring"]["s_max_per_item"]
+    qbar = quote_bar(s_max)
     for r in active:
         rid = r["id"]
-        item = items[rid]
         if "l2" not in r["engine"]:
             continue
-        if r["tier"] == "S":
-            score = item["score"]
-            if type(score) not in (int, float) or not 0 <= score <= cfg["scoring"]["s_max_per_item"]:
-                raise ValueError(f"{tid}/{rid} 非法深度分")
-            if score >= 4 and not verify_quote(item["quote"], body):
-                raise ValueError(f"{tid}/{rid} 缺原文")
-        elif item["status"] not in ("PASS", "FAIL") and not (rid == "R-Q02" and item["status"] == "N/A"):
-            raise ValueError(f"{tid}/{rid} 非法状态")
-        elif (item["status"] == "FAIL" and checks.get(rid, {}).get("status") != "FAIL"
-              and not verify_quote(item["quote"], body)):
-            raise ValueError(f"{tid}/{rid} 缺原文")
+        item = items[rid]
+        validate_vote_item(
+            r, item, norm_body, s_max, qbar,
+            require_reason=False,
+            l1_failed=(checks.get(rid, {}).get("status") == "FAIL"),
+            error_cls=ValueError,
+        )
         votes[rid] = item
     actual = compute_score(active, cfg["scoring"], checks, votes)
     if any(actual[k] != ev[k] for k in ("total_score", "verdict", "p0_fail_count", "p1_fail_count")):

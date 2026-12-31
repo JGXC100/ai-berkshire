@@ -191,6 +191,13 @@ class TestJudgeContract(unittest.TestCase):
             with self.assertRaises(adapters.AdapterError):
                 judge_l2._validate_group({"S-02": {"score": score, "reason": "test"}},
                                          [{"id": "S-02", "tier": "S"}], "原文", 5, 4)
+        self.assertEqual(judge_l2.quote_bar(5), 4)
+        self.assertEqual(judge_l2.quote_bar(4), 3)
+        with self.assertRaises(ValueError):
+            judge_l2.validate_vote_item(
+                {"id": "S-02", "tier": "S"}, {"score": 3, "quote": "不存在的原文"},
+                "原文", 4, judge_l2.quote_bar(4), require_reason=False, error_cls=ValueError,
+            )
 
     def test_second_bad_ballot_is_judge_failure(self):
         rubric = judge_l2.load_rubric_config()["rubrics"][:1]
