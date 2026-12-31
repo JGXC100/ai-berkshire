@@ -7,31 +7,20 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-ROOT = Path(__file__).resolve().parents[1]
-CLAUDE_SKILLS = ROOT / "skills"
+from _codex_sync_common import (  # noqa: E402
+    CLAUDE_SKILLS,
+    ROOT,
+    first_heading,
+    split_frontmatter,
+    sync_entries,
+    yaml_quote,
+)
+
 CODEX_SKILLS = ROOT / "codex-skills"
-
-
-def split_frontmatter(text: str) -> tuple[str | None, str]:
-    if not text.startswith("---\n"):
-        return None, text
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None, text
-    return text[4:end], text[end + 5 :].lstrip("\n")
-
-
-def first_heading(text: str, fallback: str) -> str:
-    for line in text.splitlines():
-        if line.startswith("# "):
-            return line[2:].strip()
-    return fallback
-
-
-def yaml_quote(value: str) -> str:
-    value = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{value}"'
 
 
 def metadata_for(name: str, source_name: str, source_text: str) -> str:
@@ -96,44 +85,23 @@ def codex_body(name: str, source_name: str, source_text: str) -> str:
     return note + body.rstrip() + "\n"
 
 
+def render_skill(source: Path) -> str:
+    source_text = source.read_text(encoding="utf-8")
+    return metadata_for(source.stem, source.name, source_text) + codex_body(
+        source.stem, source.name, source_text
+    )
+
+
 def main() -> None:
-    check = "--check" in sys.argv[1:]
-    unknown_args = [arg for arg in sys.argv[1:] if arg != "--check"]
-    if unknown_args:
-        joined = ", ".join(unknown_args)
-        raise SystemExit(f"Unknown argument(s): {joined}")
-
-    if not check:
-        CODEX_SKILLS.mkdir(exist_ok=True)
-
-    count = 0
-    stale: list[str] = []
-    for source in sorted(CLAUDE_SKILLS.glob("*.md")):
-        name = source.stem
-        source_text = source.read_text(encoding="utf-8")
-        target_dir = CODEX_SKILLS / name
-        target = target_dir / "SKILL.md"
-        content = metadata_for(name, source.name, source_text) + codex_body(
-            name, source.name, source_text
-        )
-        if check:
-            if not target.exists() or target.read_text(encoding="utf-8") != content:
-                stale.append(str(target.relative_to(ROOT)))
-        else:
-            target_dir.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-        count += 1
-
-    if check:
-        if stale:
-            print("Codex skills are out of date:")
-            for path in stale:
-                print(f"  {path}")
-            raise SystemExit(1)
-        print(f"Checked {count} Codex skills in {CODEX_SKILLS.relative_to(ROOT)}")
-        return
-
-    print(f"Generated {count} Codex skills in {CODEX_SKILLS.relative_to(ROOT)}")
+    sync_entries(
+        sys.argv[1:],
+        label="skills",
+        source_dir=CLAUDE_SKILLS,
+        target_dir=CODEX_SKILLS,
+        target_for=lambda source: CODEX_SKILLS / source.stem / "SKILL.md",
+        render_for=render_skill,
+        root=ROOT,
+    )
 
 
 if __name__ == "__main__":
