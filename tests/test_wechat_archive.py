@@ -100,7 +100,7 @@ class TestCurlTimeout(unittest.TestCase):
                     WA.localize_images('![](https://mmbiz.qpic.cn/x.png)', '2026-11-16')
             finally:
                 WA.IMG_DIR, WA.subprocess.run = saved_dir, saved_run
-        self.assertTrue(calls and calls[0][0] == 'curl')
+        self.assertTrue(calls and Path(calls[0][0]).name.startswith('curl'))
         self.assertIn('--max-time', calls[0])
         self.assertIn('--connect-timeout', calls[0])
 

@@ -25,9 +25,9 @@ from datetime import datetime, timedelta
 from collections import OrderedDict
 
 if __package__:
-    from ._common import force_utf8_stdio as _force_utf8_stdio
+    from ._common import curl_text as _curl_text, force_utf8_stdio as _force_utf8_stdio
 else:
-    from _common import force_utf8_stdio as _force_utf8_stdio
+    from _common import curl_text as _curl_text, force_utf8_stdio as _force_utf8_stdio
 
 
 # ============================================================
@@ -60,14 +60,8 @@ def fetch_prices_curl(ticker, days=120):
         f"?period1={start_ts}&period2={end_ts}&interval=1d"
     )
     try:
-        result = subprocess.run(
-            ["curl", "-s", "-H", "User-Agent: Mozilla/5.0", url],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=15
-        )
-        if result.returncode != 0:
-            return None
-        data = json.loads(result.stdout)
+        body = _curl_text(url, timeout=15, user_agent="Mozilla/5.0", errors="replace", runner=subprocess.run)
+        data = json.loads(body)
         chart = data.get("chart", {}).get("result", [{}])[0]
         timestamps = chart.get("timestamp", [])
         quote = chart.get("indicators", {}).get("quote", [{}])[0]

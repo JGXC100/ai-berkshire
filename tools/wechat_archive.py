@@ -46,8 +46,10 @@ from markdownify import MarkdownConverter
 
 if __package__:
     from ._catalog import load_config as _load_catalog_config, resolve_alias as _resolve_catalog_alias
+    from ._common import curl_run as _curl_run, curl_text as _curl_text
 else:
     from _catalog import load_config as _load_catalog_config, resolve_alias as _resolve_catalog_alias
+    from _common import curl_run as _curl_run, curl_text as _curl_text
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE = ROOT / "投资炼丹"
@@ -74,13 +76,18 @@ MAX_TIME = 60
 IMG_MAX_TIME = 120
 
 
-def _timeouts(max_time: int) -> list[str]:
-    return ["--connect-timeout", str(CONNECT_TIMEOUT), "--max-time", str(max_time)]
-
-
 def curl(url: str) -> str:
-    return subprocess.run(["curl", "-sL", *_timeouts(MAX_TIME), "-A", UA, url],
-                          capture_output=True, check=True).stdout.decode("utf-8", "ignore")
+    return _curl_text(
+        url,
+        timeout=None,
+        connect_timeout=CONNECT_TIMEOUT,
+        max_time=MAX_TIME,
+        follow_redirects=True,
+        user_agent=UA,
+        errors="ignore",
+        check=True,
+        runner=subprocess.run,
+    )
 
 
 def album_articles() -> list[dict]:
@@ -186,8 +193,18 @@ def localize_images(md: str, date: str) -> str:
         u = m.group(1)
         path = IMG_DIR / f"{date.replace('-', '')}-{hashlib.md5(u.encode()).hexdigest()[:8]}"
         tmp = path.with_suffix(".tmp")
-        subprocess.run(["curl", "-sL", *_timeouts(IMG_MAX_TIME), "-e", "https://mp.weixin.qq.com/",
-                        "-o", str(tmp), u], check=True)
+        _curl_run(
+            u,
+            timeout=None,
+            connect_timeout=CONNECT_TIMEOUT,
+            max_time=IMG_MAX_TIME,
+            follow_redirects=True,
+            user_agent=None,
+            referer="https://mp.weixin.qq.com/",
+            output_path=str(tmp),
+            check=True,
+            runner=subprocess.run,
+        )
         kind = subprocess.run(["file", "-b", str(tmp)], capture_output=True, text=True).stdout
         ext = "png" if "PNG" in kind else "gif" if "GIF" in kind else "webp" if "Web/P" in kind else "jpg"
         final = path.with_suffix("." + ext)

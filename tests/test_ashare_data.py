@@ -76,7 +76,7 @@ class TestCurlResolution(unittest.TestCase):
 
     def test_missing_curl_raises_readable_error(self):
         """curl 确实缺失时，报可读的 ConnectionError，而非裸 FileNotFoundError。"""
-        with mock.patch.object(A.shutil, 'which', return_value=None):
+        with mock.patch('shutil.which', return_value=None):
             with self.assertRaises(ConnectionError) as ctx:
                 A._curl_bin()
         self.assertIn('curl', str(ctx.exception))
@@ -87,13 +87,24 @@ class TestCurlResolution(unittest.TestCase):
         mock 掉 shutil.which，PATH 中没有 curl 的环境本测试同样成立。
         """
         fake = mock.Mock(returncode=0, stdout=b'ok')
-        with mock.patch.object(A.shutil, 'which', return_value='/mocked/curl') as which, \
+        with mock.patch('shutil.which', return_value='/mocked/curl') as which, \
              mock.patch.object(A.subprocess, 'run', return_value=fake) as run:
             A._curl('https://example.invalid/q=sz000807')
         which.assert_called_once_with('curl')
         argv = run.call_args[0][0]
         self.assertEqual(argv[0], '/mocked/curl')
         self.assertIn('--noproxy', argv)  # 绕过系统代理的行为不得丢失
+
+    def test_curl_accepts_injected_runner_adapter(self):
+        seen = []
+
+        def fake_runner(cmd, **kwargs):
+            seen.append((cmd, kwargs))
+            return mock.Mock(returncode=0, stdout='ok'.encode('gbk'))
+
+        with mock.patch('shutil.which', return_value='/mocked/curl'):
+            self.assertEqual(A._curl('https://example.invalid', runner=fake_runner), 'ok')
+        self.assertEqual(seen[0][0][0], '/mocked/curl')
 
 
 class TestGbkConsoleSurvival(unittest.TestCase):

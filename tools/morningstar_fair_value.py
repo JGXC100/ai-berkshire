@@ -11,6 +11,11 @@ import csv
 import os
 from datetime import datetime
 
+if __package__:
+    from ._common import curl_text as _curl_text
+else:
+    from _common import curl_text as _curl_text
+
 API_BASE = (
     "https://lt.morningstar.com/api/rest.svc/klr5zyak8x/security/screener"
     "?page={page}&pageSize={page_size}"
@@ -28,13 +33,9 @@ PAGE_SIZE = 100
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 
 
-def fetch_page(page: int) -> dict:
+def fetch_page(page: int, *, runner=None) -> dict:
     url = API_BASE.format(page=page, page_size=PAGE_SIZE)
-    result = subprocess.run(
-        ["curl", "-s", "-H", "User-Agent: Mozilla/5.0", url],
-        capture_output=True, text=True, timeout=30,
-    )
-    return json.loads(result.stdout)
+    return json.loads(_curl_text(url, timeout=30, user_agent="Mozilla/5.0", runner=runner or subprocess.run))
 
 
 def extract_ticker(tenforeid: str) -> str:
