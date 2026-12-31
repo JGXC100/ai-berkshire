@@ -11,9 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 import forecast as f
 import forecast_judge as judge
-import forecast_panel as panel
-import forecast_sampling as sampling
-import forecast_tiers as tiers
 import run_eval
 
 
@@ -29,8 +26,8 @@ class TestForecastTiers(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "out.json"
-        self.rows = panel.inputs()
-        self.daily = sampling.select(self.rows, 4)
+        self.rows = f.panel_inputs()
+        self.daily = f.select_daily(self.rows, 4)
 
     def cli(self, *args, code=0):
         self.path.unlink(missing_ok=True)
@@ -50,7 +47,7 @@ class TestForecastTiers(unittest.TestCase):
     def test_plans_and_offline_never_call_models(self):
         with patch.object(f.adapters, "call_llm", side_effect=AssertionError):
             for tier, args, expected, maximum in (("daily", ("--round", "4"), 7, 8), ("full", (), 100, 150)):
-                with patch.object(panel, "outcomes", side_effect=AssertionError):
+                with patch.object(f, "panel_outcomes", side_effect=AssertionError):
                     plan = self.cli(tier, *args, "--plan")
                 self.assertNotIn("comparison", plan)
                 self.assertEqual(plan["live_budget"]["expected"], expected)
@@ -67,8 +64,8 @@ class TestForecastTiers(unittest.TestCase):
 
     def test_24_plans_rotate_review_without_touching_anchors_or_labels(self):
         reviews = set()
-        with patch.object(panel, "inputs", return_value=self.rows), \
-                patch.object(panel, "outcomes", side_effect=AssertionError), \
+        with patch.object(f, "panel_inputs", return_value=self.rows), \
+                patch.object(f, "panel_outcomes", side_effect=AssertionError), \
                 patch.object(f.adapters, "call_llm", side_effect=AssertionError):
             for i in range(1, 25):
                 plan = self.cli("daily", "--round", str(i), "--plan")
@@ -107,9 +104,9 @@ class TestForecastTiers(unittest.TestCase):
                 self.assertNotIn(key, sent)
                 answer = f.naive(data["packet"], "flat")
                 answer["thesis"] = THESIS
-                if kw["system_prompt"] == tiers.SHORT:
+                if kw["system_prompt"] == f.SHORT:
                     self.assertTrue(daily)
-                    answer = panel.predictions({"answers": {key: answer}})[key]
+                    answer = f.panel_predictions({"answers": {key: answer}})[key]
                 elif daily:
                     rich.append(key)
                 sent[key] = answer
@@ -161,16 +158,16 @@ class TestForecastTiers(unittest.TestCase):
     def test_daily_compare_requires_paired_inputs(self):
         a, _ = self.live("daily")
         b, _ = self.live("daily")
-        compared = tiers.compare_daily(a, b)
+        compared = f.compare_daily(a, b)
         self.assertEqual(compared["decision"], "HOLD")
         self.assertEqual(compared["groups"]["dev"]["delta"]["scaled_abs_error"], 0)
         b["round"] += 1
         with self.assertRaises(ValueError):
-            tiers.compare_daily(a, b)
+            f.compare_daily(a, b)
         b["round"] -= 1
         b["comparison"]["answers"][b["questions"][0]]["p90"] += 1
         with self.assertRaises(ValueError):
-            tiers.compare_daily(a, b)
+            f.compare_daily(a, b)
 
     def test_daily_compare_checks_complete_submission_and_recomputed_score(self):
         a, _ = self.live("daily")

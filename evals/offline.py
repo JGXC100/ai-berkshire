@@ -10,7 +10,6 @@ import sys
 import unittest
 
 import forecast
-import forecast_panel
 import meta_eval
 import numeric
 import runner
@@ -43,7 +42,7 @@ def main():
     historical = forecast.pilot()
     (out / "forecast.json").write_text(
         json.dumps(historical, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    panels = {name: forecast_panel.replay(name) for name in ("panel50", "multi")}
+    panels = {name: forecast.panel_replay(name) for name in ("panel50", "multi")}
     for name, record in panels.items():
         (out / f"forecast-{name}.json").write_text(
             json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")

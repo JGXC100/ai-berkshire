@@ -7,15 +7,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import forecast
-import forecast_metrics as metrics
-import forecast_panel
 
 SIZE = 6
 KEYS = ("scaled_abs_error", "factor_two_rate", "sign_error_rate")
 
 
 def _dev_deltas():
-    report = forecast_panel.replay("panel50", "dev")
+    report = forecast.panel_replay("panel50", "dev")
     cases = report["cases"]
     inputs = forecast.cases("dev", "panel50")
     if (len(cases) != 25 or len({r["firm"] for r in cases.values()}) != 25
@@ -26,17 +24,17 @@ def _dev_deltas():
         row = inputs[key]
         packet = forecast.packet(row)
         y = case["actual_millions"] / (row["revenue"] / 100)
-        base = metrics.score(packet["t_minus_1_profit"], packet["t_profit"], y, case["baseline"])
+        base = forecast.score_prediction(packet["t_minus_1_profit"], packet["t_profit"], y, case["baseline"])
         values.append(tuple(case["errors"][k] - base[k] for k in KEYS))
     full = report["groups"]["dev"]["delta"]
-    if any(not isclose(fsum(col) / len(values), full[k], abs_tol=metrics.EPS)
+    if any(not isclose(fsum(col) / len(values), full[k], abs_tol=forecast.EPS)
            for k, col in zip(KEYS, zip(*values))):
         raise ValueError("逐题复算与全开发组不符")
     return values
 
 
 def _sign(x):
-    return int(x > metrics.EPS) - int(x < -metrics.EPS)
+    return int(x > forecast.EPS) - int(x < -forecast.EPS)
 
 
 def audit():

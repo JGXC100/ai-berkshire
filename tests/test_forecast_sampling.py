@@ -6,14 +6,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
-import forecast_panel as panel
-from forecast_sampling import select
+import forecast as f
+from forecast import select_daily as select
 
 
 class SamplingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rows = panel.inputs("panel50")
+        cls.rows = f.panel_inputs("panel50")
         cls.dev = {k: r for k, r in cls.rows.items() if r["split"] == "dev"}
 
     def test_cycle_and_exposure(self):
@@ -37,8 +37,8 @@ class SamplingTests(unittest.TestCase):
 
     def test_deterministic_with_no_outcomes_or_stored_predictions(self):
         dev = dict(reversed(list(self.dev.items())))
-        with patch.object(panel, "outcomes", side_effect=AssertionError), \
-                patch.object(panel.f, "read", side_effect=AssertionError):
+        with patch.object(f, "panel_outcomes", side_effect=AssertionError), \
+                patch.object(f, "read", side_effect=AssertionError):
             for i in range(1, 7):
                 self.assertEqual(list(select(dev, i)), list(select(self.rows, i + 6)))
 
@@ -50,6 +50,6 @@ class SamplingTests(unittest.TestCase):
         forged = dict(self.dev)
         forged.pop(next(iter(forged)))
         forged[foreign] = dict(self.rows[foreign], split="dev")
-        for rows in (forged, panel.inputs("multi"), {}):
+        for rows in (forged, f.panel_inputs("multi"), {}):
             with self.assertRaises(ValueError):
                 select(rows, 1)

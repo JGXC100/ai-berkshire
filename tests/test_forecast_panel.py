@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 import forecast as f
-import forecast_panel as panel
 import run_eval
 
 
@@ -29,8 +28,8 @@ class TestPanel(unittest.TestCase):
         self.assertEqual(code, actual, log.getvalue())
 
     def test_distribution_and_no_cross_split(self):
-        primary = panel.inputs()
-        full = panel.inputs("multi")
+        primary = f.panel_inputs()
+        full = f.panel_inputs("multi")
         self.assertEqual(len(primary), 50)
         self.assertEqual({k: v for k, v in full.items() if v["year"] == 2014}, primary)
         self.assertEqual(Counter(r["year"] for r in full.values()), {2012: 23, 2013: 23, 2014: 50})
@@ -46,8 +45,8 @@ class TestPanel(unittest.TestCase):
                              {r["firm"] for r in full.values() if r["split"] == split})
 
     def test_units_and_horizon(self):
-        inputs = panel.inputs("multi")
-        labels = panel.outcomes(inputs)
+        inputs = f.panel_inputs("multi")
+        labels = f.panel_outcomes(inputs)
         by_firm = {(r["firm"], r["year"]): (r, labels[k]) for k, r in inputs.items()}
         self.assertEqual(by_firm["I11", 2014][0]["revenue"], 501330)  # INR crore to millions
         self.assertEqual(by_firm["I05", 2014][1]["profit"], 7696.118)  # CNY thousands
@@ -60,7 +59,7 @@ class TestPanel(unittest.TestCase):
                 self.assertEqual(int(target["published"][:4]), year + 11)
                 self.assertIn("/" + firm + "/", target["url"])
         with self.assertRaises(ValueError):
-            panel._millions({"unit": 0, "profit": 1}, "profit")
+            f._millions({"unit": 0, "profit": 1}, "profit")
 
     def test_export_never_opens_labels_or_stacks_overlapping_windows(self):
         out = self.tmp / "packet.json"
@@ -68,10 +67,10 @@ class TestPanel(unittest.TestCase):
         self.assertFalse(out.exists())
         folder = self.tmp / "panel"
         folder.mkdir()
-        for path in (f.DATA / "inputs.json", panel.ROOT / "sec_inputs.csv", panel.ROOT / "firms.csv",
-                     panel.ROOT / "international_inputs.json", panel.ROOT / "freeze.json"):
-            shutil.copy(path, folder if path.parent == panel.ROOT else self.tmp)
-        with patch.object(f, "DATA", self.tmp), patch.object(panel, "ROOT", folder):
+        for path in (f.DATA / "inputs.json", f.PANEL_ROOT / "sec_inputs.csv", f.PANEL_ROOT / "firms.csv",
+                     f.PANEL_ROOT / "international_inputs.json", f.PANEL_ROOT / "freeze.json"):
+            shutil.copy(path, folder if path.parent == f.PANEL_ROOT else self.tmp)
+        with patch.object(f, "DATA", self.tmp), patch.object(f, "PANEL_ROOT", folder):
             self.cli("export", "--suite", "multi", "--window", "2013", "--numeric",
                      "--split", "all", "--output-json", out)
             self.assertEqual(len(f.read(out)["packets"]), 23)
@@ -85,30 +84,30 @@ class TestPanel(unittest.TestCase):
                 self.assertNotRegex(json.dumps(item, ensure_ascii=False), r"https?://|CIK|20(1[2-4]|2[2-4])年|贵州茅台")
             (folder / "firms.csv").write_bytes((folder / "firms.csv").read_bytes().replace(b",CN,", b",US,"))
             with self.assertRaisesRegex(ValueError, "冻结版本"):
-                panel.inputs()
+                f.panel_inputs()
 
     def test_label_and_submission_corruption(self):
-        cases = panel.inputs()
+        cases = f.panel_inputs()
         for path in ("sec_outcomes.csv", "international_outcomes.json"):
             with self.subTest(path=path):
                 def read_bytes(p, original=Path.read_bytes):
                     return original(p) + (b" " if p.name == path else b"")
                 with patch.object(Path, "read_bytes", read_bytes), self.assertRaisesRegex(ValueError, "冻结版本"):
-                    panel.outcomes(cases)
+                    f.panel_outcomes(cases)
         submit = self.tmp / "trial.json"
-        with patch.object(panel, "outcomes", side_effect=AssertionError("premature label read")):
+        with patch.object(f, "panel_outcomes", side_effect=AssertionError("premature label read")):
             for raw in ('{}', '{"Q1":0,"Q1":1}', '{"wrong":1}'):
                 submit.write_text(raw)
                 with self.assertRaises(ValueError):
-                    panel.replay(path=submit)
-            trial = f.read(panel.ROOT / "trial.json")
+                    f.panel_replay(path=submit)
+            trial = f.read(f.PANEL_ROOT / "trial.json")
             trial[next(iter(trial))]["p_loss"] = True
             submit.write_text(json.dumps(trial))
             with self.assertRaises(ValueError):
-                panel.replay(path=submit)
+                f.panel_replay(path=submit)
 
     def test_frozen_predictions_and_turnaround_misses(self):
-        result = panel.replay("panel50")
+        result = f.panel_replay("panel50")
         g = result["groups"]["all"]
         self.assertEqual((result["decision"], result["total"]), ("HOLD", None))
         self.assertAlmostEqual(g["baseline"]["scaled_abs_error"], 4.3696, places=4)
@@ -118,7 +117,7 @@ class TestPanel(unittest.TestCase):
         flip = g["transitions"]["profit_to_loss"]
         self.assertEqual((flip["n"], flip["candidate"]["predicted_losses"]), (7, 0))
         self.assertEqual(g["candidate"]["coverage"], 34 / 50)
-        multi = panel.replay("multi")
+        multi = f.panel_replay("multi")
         self.assertEqual(multi["groups"]["all"]["firms"], 50)
         self.assertAlmostEqual(multi["groups"]["all"]["candidate"]["scaled_abs_error"], 3.3649, places=4)
         self.assertEqual(multi["groups"]["validation"]["firms"], 25)
@@ -126,7 +125,7 @@ class TestPanel(unittest.TestCase):
         self.assertFalse(multi["automatic_promotion"])
 
     def test_user_submission_dev_split_and_actual_cli(self):
-        trial = f.read(panel.ROOT / "trial.json")
+        trial = f.read(f.PANEL_ROOT / "trial.json")
         path = self.tmp / "submitted.json"
         path.write_text(json.dumps({q: trial[q] for q in f.cases("dev", "panel50")}))
         result = self.tmp / "out.json"
@@ -145,7 +144,7 @@ class TestPanel(unittest.TestCase):
         self.assertIsNone(b["groups"]["all"]["total"])
         self.assertEqual(result["profit_errors"]["groups"]["all"]["firms"], 50)
         self.assertAlmostEqual(result["profit_errors"]["groups"]["all"]["candidate"]["scaled_abs_error"],
-                               panel.replay()["groups"]["all"]["baseline"]["scaled_abs_error"])
+                               f.panel_replay()["groups"]["all"]["baseline"]["scaled_abs_error"])
         with self.assertRaises(ValueError):
             f.compare(a, f.baseline("flat", suite="panel50"))
         b["scores"][next(iter(b["scores"]))]["actual_millions"] = 0
