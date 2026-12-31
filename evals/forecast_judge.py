@@ -114,32 +114,36 @@ def validate(ballot: dict, answer: dict) -> dict:
     return {**totals, "items": items}
 
 
-def _unique_keys(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("预测投票包含重复字段")
-    return obj
-
-
 def evaluate(packet: dict, answer: dict, *, backend: str, model: str, timeout: int = 180, call=None) -> dict:
-    """一次独立盲评，调用失败或投票无效时至多重试一次，失败不产生分数。"""
+    """一次独立盲评，调用失败或投票无效时至多重试一次（超时不重试），失败不产生分数。"""
     if any(not isinstance(v, str) or v.strip().lower() in ("", "default", "mock")
            for v in (backend, model)):
         raise ValueError("预测盲评需要显式指定真实裁判后端和型号")
     prompt = json.dumps({"packet": packet, "answer": answer}, ensure_ascii=False, allow_nan=False)
-    for attempt in range(2):
+    state = {"attempt": 0}
+
+    def _once() -> dict:
+        attempt = state["attempt"]
+        state["attempt"] += 1
         # 不把首轮返回的任意文本或错误消息带入下一轮提示词。
         system = _SYSTEM + ("\n上轮失败，请重新提交完整投票，逐字核对引文。" if attempt else "")
-        try:
-            with tempfile.TemporaryDirectory(prefix="forecast_judge_") as tmp:
-                result = (call or adapters.call_llm)(
-                    prompt=prompt, system_prompt=system, backend=backend, model=model,
-                    timeout=timeout, cwd=Path(tmp), allow_tools=False, expect_json=True,
-                )
-            if not isinstance(result, dict) or not isinstance(result.get("text"), str):
-                raise ValueError("裁判未返回文本")
-            ballot = json.loads(result["text"], object_pairs_hook=_unique_keys)
-            return validate(ballot, answer)
-        except (adapters.AdapterError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-            if attempt:
-                raise adapters.AdapterError(f"预测盲评两轮均失败：{exc}") from exc
+        with tempfile.TemporaryDirectory(prefix="forecast_judge_") as tmp:
+            result = (call or adapters.call_llm)(
+                prompt=prompt, system_prompt=system, backend=backend, model=model,
+                timeout=timeout, cwd=Path(tmp), allow_tools=False, expect_json=True,
+            )
+        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+            raise ValueError("裁判未返回文本")
+        ballot = adapters.loads_json_strict(result["text"], error_cls=ValueError, message_fmt="预测投票包含重复字段")
+        return validate(ballot, answer)
+
+    try:
+        return adapters.call_with_retry(
+            _once,
+            attempts=2,
+            retry_on=(adapters.AdapterError, OSError, ValueError, KeyError, IndexError, TypeError),
+        )
+    except adapters.TimeoutAdapterError:
+        raise
+    except (adapters.AdapterError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise adapters.AdapterError(f"预测盲评两轮均失败：{exc}") from exc

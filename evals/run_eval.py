@@ -31,37 +31,10 @@ import forecast
 import numeric
 import reliability
 import rsi
-from adapters import AdapterError
+from adapters import AdapterError, parse_judge_panel, resolve_judge_model
 from checks_l1 import load_privacy_terms
 from judge_l2 import compare_reports_pairwise, evaluate_report, full_report
 from runner import RUNS_DIR, run_benchmark
-
-
-def _resolve_judge_model(backend: str, model: Optional[str]) -> Optional[str]:
-    if model is not None:
-        return None if model.strip() in ("", "default") else model.strip()
-    if backend == "agy":
-        return "gemini-4-neon-medium"
-    return None
-
-
-def _parse_judge_panel(panel_str: Optional[str]) -> Optional[List[Tuple[str, Optional[str]]]]:
-    if not panel_str:
-        return None
-    specs: List[Tuple[str, Optional[str]]] = []
-    for raw in panel_str.split(","):
-        token = raw.strip()
-        if not token:
-            continue
-        if ":" in token:
-            b, m = token.split(":", 1)
-            m_clean = None if m.strip() in ("", "default") else m.strip()
-            specs.append((b.strip(), m_clean))
-        else:
-            specs.append((token, None))
-    if not specs or len(specs) != len(set(specs)) or any(not b for b, _ in specs):
-        raise ValueError("裁判面板不得为空或含重复成员")
-    return specs
 
 
 def _print_check_report(res: Dict[str, Any]) -> None:
@@ -118,7 +91,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         anchors = json.loads(Path(args.anchors).read_text(encoding="utf-8"))
     terms = load_privacy_terms(Path(args.privacy_terms) if args.privacy_terms else None)
     audit_path = Path(args.audit_json) if args.audit_json else None
-    panel = _parse_judge_panel(args.judge_panel)
+    panel = parse_judge_panel(args.judge_panel)
 
     res = evaluate_report(
         report_text=text,
@@ -131,7 +104,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         l1_only=args.l1_only,
         fast=args.fast or not text.strip(),
         judge_backend=args.judge_backend,
-        judge_model=_resolve_judge_model(args.judge_backend, args.judge_model),
+        judge_model=resolve_judge_model(args.judge_backend, args.judge_model),
         judge_effort=args.judge_effort,
         judge_panel=panel,
         timeout=args.timeout,
@@ -152,8 +125,8 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         if args.limit < 1:
             raise ValueError("limit 须为正整数")
         cases = cases[:args.limit]
-    panel = _parse_judge_panel(args.judge_panel)
-    model = _resolve_judge_model(args.judge_backend, args.judge_model)
+    panel = parse_judge_panel(args.judge_panel)
+    model = resolve_judge_model(args.judge_backend, args.judge_model)
     config = reliability.judge_config(args.judge_backend, model, panel, args.judge_effort, args.timeout)
     models = config["models"]
     # Partial L1 and mock diagnostics must still produce their reports.
@@ -296,14 +269,14 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     task_ids = [t.strip() for t in args.tasks.split(",") if t.strip()] if args.tasks else None
-    panel = _parse_judge_panel(args.judge_panel)
+    panel = parse_judge_panel(args.judge_panel)
     summary = run_benchmark(
         label=args.label,
         runner_backend=args.runner_backend,
         runner_model=args.runner_model,
         runner_effort=args.runner_effort,
         judge_backend=args.judge_backend,
-        judge_model=_resolve_judge_model(args.judge_backend, args.judge_model),
+        judge_model=resolve_judge_model(args.judge_backend, args.judge_model),
         judge_effort=args.judge_effort,
         judge_panel=panel,
         track=args.track,
@@ -546,7 +519,7 @@ def _dispatch(argv: Optional[List[str]] = None) -> int:
     if args.command == "forecast":
         return forecast.cli(args)
     if args.command == "rsi":
-        return rsi.experiment(args, _parse_judge_panel(args.judge_panel))
+        return rsi.experiment(args, parse_judge_panel(args.judge_panel))
     if args.command == "gate":
         return rsi.replay(args, _resolve_run_dir)
     if args.command == "check":

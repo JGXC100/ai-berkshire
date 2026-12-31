@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numeric
 from reliability import benchmark_hash, judge_config, sha
-from adapters import AdapterError, TimeoutAdapterError, call_llm, infer_model_family
+from adapters import AdapterError, TimeoutAdapterError, all_same_family, call_llm, call_with_retry
 from judge_l2 import MAX_REPORT_CHARS, evaluate_report, load_rubric_config
 
 EVALS_DIR = Path(__file__).resolve().parent
@@ -132,22 +132,6 @@ def build_task_prompt(task: Dict[str, Any], sandbox: Path) -> str:
     return "\n".join(header_lines)
 
 
-def _check_same_family(
-    runner_backend: str,
-    runner_model: Optional[str],
-    judge_backend: str,
-    judge_model: Optional[str],
-    judge_panel: Optional[List[Tuple[str, Optional[str]]]],
-) -> bool:
-    r_fam = infer_model_family(runner_backend, runner_model)
-    if r_fam in ("mock", "unknown"):
-        return False
-    specs = list(judge_panel) if judge_panel else [(judge_backend, judge_model)]
-    j_fams = [infer_model_family(jb, jm) for jb, jm in specs]
-    # 仅当所有裁判均与待测模型同家族时判同源偏见告警；跨家族面板不算单一路径同源
-    return bool(j_fams) and all(f == r_fam for f in j_fams)
-
-
 def run_benchmark(
     label: str,
     runner_backend: str,
@@ -185,7 +169,7 @@ def run_benchmark(
     answers_dir.mkdir(parents=True, exist_ok=False)
 
     task_results: List[Dict[str, Any]] = []
-    same_family = _check_same_family(runner_backend, runner_model, judge_backend, judge_model, judge_panel)
+    same_family = all_same_family(runner_backend, runner_model, judge_backend, judge_model, judge_panel)
     if same_family:
         print(
             f"[提示] 待测模型 ({runner_backend}:{runner_model or 'default'}) 与裁判模型同属一个模型家族，"
@@ -221,35 +205,28 @@ def run_benchmark(
         gen_dur = 0.0
         try:
             # 非超时的偶发网络/网关抖动自动重试 1 次；超时不重试避免成倍拉长耗时
-            for net_try in range(2):
-                try:
-                    gen = call_llm(
-                        prompt=prompt,
-                        backend=runner_backend,
-                        model=runner_model,
-                        timeout=runner_timeout,
-                        cwd=sandbox,
-                        allow_tools=allow_tools,
-                        effort=runner_effort,
-                        expect_json=False,
-                    )
-                    report_text = gen["text"]
-                    gen_dur = float(gen.get("duration_s") or (time.monotonic() - t0))
-                    gen_usage = gen.get("usage") or {}
-                    gen_cost = gen.get("cost_usd")
-                    break
-                except TimeoutAdapterError as exc:
-                    exec_status = "TIMEOUT"
-                    gen_error = str(exc)
-                    gen_dur = round(time.monotonic() - t0, 2)
-                    break
-                except AdapterError as exc:
-                    if net_try == 1:
-                        exec_status = "EXEC_ERROR"
-                        gen_error = str(exc)
-                        gen_dur = round(time.monotonic() - t0, 2)
-                        break
-                    time.sleep(2.0)
+            gen = call_with_retry(
+                lambda: call_llm(
+                    prompt=prompt,
+                    backend=runner_backend,
+                    model=runner_model,
+                    timeout=runner_timeout,
+                    cwd=sandbox,
+                    allow_tools=allow_tools,
+                    effort=runner_effort,
+                    expect_json=False,
+                ),
+                attempts=2,
+                delay_s=2.0,
+            )
+            report_text = gen["text"]
+            gen_dur = float(gen.get("duration_s") or (time.monotonic() - t0))
+            gen_usage = gen.get("usage") or {}
+            gen_cost = gen.get("cost_usd")
+        except TimeoutAdapterError as exc:
+            exec_status = "TIMEOUT"
+            gen_error = str(exc)
+            gen_dur = round(time.monotonic() - t0, 2)
         except Exception as exc:
             exec_status = "EXEC_ERROR"
             gen_error = str(exc)

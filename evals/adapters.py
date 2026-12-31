@@ -16,12 +16,29 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Type, TypeVar
 import urllib.error
 import urllib.request
+
+T = TypeVar("T")
+
+DEFAULT_AGY_JUDGE_MODEL = "gemini-4-neon-medium"
+# backend -> default CLI executable (None for HTTP APIs and mock)
+BACKENDS: Dict[str, Optional[str]] = {
+    "agy": "agy",
+    "claude": "claude",
+    "claude-mm": "claude-mm",
+    "claude-unified": "claude-unified",
+    "codex": "codex",
+    "openai": None,
+    "anthropic": None,
+    "mock": None,
+}
+REAL_BACKENDS: Tuple[str, ...] = ("agy", "codex", "claude", "claude-mm", "claude-unified", "openai", "anthropic")
 
 
 class AdapterError(RuntimeError):
@@ -61,13 +78,146 @@ def infer_model_family(backend: str, model: Optional[str] = None) -> str:
     return "unknown"
 
 
-def _unique_keys(pairs):
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise AdapterError("裁判 JSON 包含重复字段")
-        obj[key] = value
-    return obj
+def resolve_judge_model(backend: str, model: Optional[str]) -> Optional[str]:
+    """规范化裁判模型名；仅 agy 缺省时回退到默认裁判型号。"""
+    if model is not None:
+        return None if model.strip() in ("", "default") else model.strip()
+    if backend == "agy":
+        return DEFAULT_AGY_JUDGE_MODEL
+    return None
+
+
+def parse_judge_panel(panel_str: Optional[str]) -> Optional[List[Tuple[str, Optional[str]]]]:
+    """解析 'backend:model,backend2:model2' 形式的裁判面板字符串。"""
+    if not panel_str:
+        return None
+    specs: List[Tuple[str, Optional[str]]] = []
+    for raw in panel_str.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if ":" in token:
+            b, m = token.split(":", 1)
+            m_clean = None if m.strip() in ("", "default") else m.strip()
+            specs.append((b.strip(), m_clean))
+        else:
+            specs.append((token, None))
+    if not specs or len(specs) != len(set(specs)) or any(not b for b, _ in specs):
+        raise ValueError("裁判面板不得为空或含重复成员")
+    return specs
+
+
+def require_real_model(backend: str, model: Optional[str], timeout: Optional[int] = None) -> Dict[str, Any]:
+    """校验真实后端、固定模型名以及可选的正整数超时配置。"""
+    if (backend not in REAL_BACKENDS
+            or not isinstance(model, str) or model.strip().lower() in ("", "default", "mock")):
+        raise ValueError("须指定真实后端及固定型号")
+    out: Dict[str, Any] = {"backend": backend, "model": model}
+    if timeout is not None:
+        if type(timeout) is not int or timeout <= 0:
+            raise ValueError("超时须为正")
+        out["timeout"] = timeout
+    return out
+
+
+def preflight_backend(backend: str, cli_bin: Optional[str] = None) -> None:
+    """在发起模型调用前做本地可用性预检（环境变量或 CLI 命令）。"""
+    if backend == "mock":
+        return
+    if backend == "openai":
+        if not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY")):
+            raise ValueError("未设置 OPENAI_API_KEY 或 OPENROUTER_API_KEY")
+        return
+    if backend == "anthropic":
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise ValueError("未设置 ANTHROPIC_API_KEY")
+        return
+    if backend not in BACKENDS:
+        raise ValueError(f"不支持的 backend：{backend}")
+    exe = cli_bin or BACKENDS[backend]
+    if exe and not shutil.which(exe):
+        raise ValueError(f"找不到模型命令 {exe}")
+
+
+def all_same_family(
+    runner_backend: str,
+    runner_model: Optional[str],
+    judge_backend: str,
+    judge_model: Optional[str] = None,
+    judge_panel: Optional[Sequence[Tuple[str, Optional[str]]]] = None,
+) -> bool:
+    """仅当全部裁判均与待测模型同家族时返回 True；mock/unknown 不触发告警。"""
+    r_fam = infer_model_family(runner_backend, runner_model)
+    if r_fam in ("mock", "unknown"):
+        return False
+    specs = list(judge_panel) if judge_panel else [(judge_backend, judge_model)]
+    j_fams = [infer_model_family(jb, jm) for jb, jm in specs]
+    return bool(j_fams) and all(f == r_fam for f in j_fams)
+
+
+def require_independent_families(
+    runner_backend: str,
+    runner_model: Optional[str],
+    judge_specs: Sequence[Tuple[str, Optional[str]]],
+    *,
+    message: str = "正式评测请使用不同家族的独立裁判",
+    reject_unknown: bool = False,
+) -> None:
+    """校验待测模型与每个裁判模型不重合且不同家族。"""
+    r_fam = infer_model_family(runner_backend, runner_model)
+    if reject_unknown and r_fam == "unknown":
+        raise ValueError(message)
+    for jb, jm in judge_specs:
+        j_fam = infer_model_family(jb, jm)
+        if jm == runner_model or j_fam == r_fam or (reject_unknown and j_fam == "unknown"):
+            raise ValueError(message)
+
+
+def call_with_retry(
+    fn: Callable[[], T],
+    *,
+    attempts: int = 2,
+    delay_s: float = 0.0,
+    retry_on: Tuple[Type[BaseException], ...] = (AdapterError,),
+) -> T:
+    """执行带重试的调用；TimeoutAdapterError 永远立即抛出，避免成倍拉长耗时。"""
+    if attempts < 1:
+        raise ValueError("attempts 须 >= 1")
+    for idx in range(attempts):
+        try:
+            return fn()
+        except TimeoutAdapterError:
+            raise
+        except retry_on:
+            if idx + 1 >= attempts:
+                raise
+            if delay_s > 0:
+                time.sleep(delay_s)
+    raise AssertionError("unreachable")
+
+
+def _unique_keys_hook(error_cls: Type[BaseException], message_fmt: str):
+    def _hook(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise error_cls(message_fmt.format(key=key))
+            obj[key] = value
+        return obj
+    return _hook
+
+
+def loads_json_strict(
+    text: str,
+    *,
+    error_cls: Type[BaseException] = ValueError,
+    message_fmt: str = "重复键 {key}",
+) -> Any:
+    """严格解析 JSON，拒绝任何重复字段。"""
+    return json.loads(text, object_pairs_hook=_unique_keys_hook(error_cls, message_fmt))
+
+
+_unique_keys = _unique_keys_hook(AdapterError, "裁判 JSON 包含重复字段")
 
 
 def extract_json_object(text: str) -> Dict[str, Any]:
@@ -137,10 +287,10 @@ def call_llm(
     if backend == "agy":
         return _call_agy(full_prompt, model=model, timeout=timeout, cwd=cwd, allow_tools=allow_tools, effort=effort, cli_bin=cli_bin)
     if backend in ("claude", "claude-mm", "claude-unified"):
-        default_bin = cli_bin or ("claude-mm" if backend == "claude-mm" else ("claude-unified" if backend == "claude-unified" else "claude"))
+        default_bin = cli_bin or BACKENDS[backend]
         return _call_claude(full_prompt, model=model, timeout=timeout, cwd=cwd, allow_tools=allow_tools, cli_bin=default_bin)
     if backend == "codex":
-        return _call_codex(full_prompt, model=model, timeout=timeout, cwd=cwd, allow_tools=allow_tools, cli_bin=cli_bin or "codex")
+        return _call_codex(full_prompt, model=model, timeout=timeout, cwd=cwd, allow_tools=allow_tools, cli_bin=cli_bin or BACKENDS["codex"])
     if backend == "openai":
         return _call_openai_http(prompt, system_prompt=system_prompt, model=model, timeout=timeout, expect_json=expect_json)
     if backend == "anthropic":

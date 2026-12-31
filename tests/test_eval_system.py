@@ -209,9 +209,35 @@ class TestSandboxAndSchemas(unittest.TestCase):
         self.assertEqual(adapters.infer_model_family("agy", "gemini-4-carbon-medium"), "gemini")
         self.assertEqual(adapters.infer_model_family("claude-mm", None), "minimax")
         self.assertEqual(adapters.infer_model_family("agy", "claude-opus-5-5-medium"), "claude")
-        self.assertTrue(runner._check_same_family("agy", "gemini-4-carbon-medium", "agy", "gemini-4-neon-medium", None))
-        self.assertFalse(runner._check_same_family("claude-mm", None, "agy", "gemini-4-neon-medium", None))
-        self.assertFalse(runner._check_same_family("agy", "gemini-4-carbon-medium", "agy", "gemini-4-neon-medium", [("agy", "gemini-4-neon-medium"), ("claude-mm", None)]))
+        self.assertTrue(adapters.all_same_family("agy", "gemini-4-carbon-medium", "agy", "gemini-4-neon-medium", None))
+        self.assertFalse(adapters.all_same_family("claude-mm", None, "agy", "gemini-4-neon-medium", None))
+        self.assertFalse(adapters.all_same_family("agy", "gemini-4-carbon-medium", "agy", "gemini-4-neon-medium", [("agy", "gemini-4-neon-medium"), ("claude-mm", None)]))
+
+    def test_adapters_retry_skips_timeout_and_parses_panel(self):
+        calls = {"n": 0}
+
+        def fail_timeout():
+            calls["n"] += 1
+            raise adapters.TimeoutAdapterError("slow")
+
+        with self.assertRaises(adapters.TimeoutAdapterError):
+            adapters.call_with_retry(fail_timeout, attempts=2)
+        self.assertEqual(calls["n"], 1)
+
+        calls["n"] = 0
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise adapters.AdapterError("transient")
+            return "ok"
+
+        self.assertEqual(adapters.call_with_retry(flaky, attempts=2), "ok")
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(adapters.parse_judge_panel("agy:default,claude:sonnet"), [("agy", None), ("claude", "sonnet")])
+        self.assertEqual(adapters.resolve_judge_model("agy", None), adapters.DEFAULT_AGY_JUDGE_MODEL)
+        with self.assertRaises(ValueError):
+            adapters.loads_json_strict('{"a": 1, "a": 2}')
 
     def test_json_extractor_handles_fenced_and_prose(self):
         raw = '下面是评估结果：\n```json\n{"items": {"R-D01": {"status": "PASS"}}}\n```\n结束。'

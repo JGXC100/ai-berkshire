@@ -12,7 +12,7 @@ import uuid
 import numeric
 import reliability as rel
 import runner
-from adapters import infer_model_family
+from adapters import require_independent_families
 from checks_l1 import run_l1_checks
 from judge_l2 import (MAX_REPORT_CHARS, active_rubrics_for_profile, compute_score, load_profiles_config,
                       load_rubric_config, verify_quote)
@@ -56,9 +56,7 @@ def require_models(backend, model, config):
         raise ValueError("RSI 需要显式指定真实待测模型和裁判型号")
     if not specs or len({m for b, m in specs}) != len(specs):
         raise ValueError("裁判面板为空或模型重复")
-    family = infer_model_family(backend, model)
-    if any(m == model or infer_model_family(b, m) == family for b, m in specs):
-        raise ValueError("正式 RSI 需要独立家族裁判")
+    require_independent_families(backend, model, specs, message="正式 RSI 需要独立家族裁判")
 
 
 def _score(task, record, raw):

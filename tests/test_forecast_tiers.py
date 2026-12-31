@@ -128,7 +128,7 @@ class TestForecastTiers(unittest.TestCase):
 
         opts = ("--round", "4") if daily else ()
         with patch.object(f.adapters, "call_llm", side_effect=respond) as model, \
-                patch.object(tiers.shutil, "which", return_value="/stub"), patch.object(Path, "open", guard):
+                patch.object(f.adapters.shutil, "which", return_value="/stub"), patch.object(Path, "open", guard):
             result = self.cli(tier, *opts, *LIVE, *args, code=code)
         if code != 2:
             self.assertTrue(labels)
@@ -215,10 +215,10 @@ class TestForecastTiers(unittest.TestCase):
 
     def test_unusable_backend_or_output_fails_before_generation(self):
         with patch.object(f.adapters, "call_llm", side_effect=AssertionError), \
-                patch.dict(tiers.os.environ, {}, clear=True), redirect_stderr(StringIO()):
-            with patch.object(tiers.shutil, "which", return_value=None):
+                patch.dict(f.adapters.os.environ, {}, clear=True), redirect_stderr(StringIO()):
+            with patch.object(f.adapters.shutil, "which", return_value=None):
                 self.cli("full", *LIVE, code=2)
-            with patch.object(tiers.shutil, "which", return_value="/stub"):
+            with patch.object(f.adapters.shutil, "which", return_value="/stub"):
                 self.cli("full", *LIVE, "--judge-backend", "anthropic", code=2)
                 self.cli("full", *LIVE, "--runner-backend", "openai", code=2)
                 self.assertEqual(run_eval.main(["forecast", "full", *LIVE, "--output-json",

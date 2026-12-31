@@ -32,17 +32,8 @@ thesis 是 100 至 2400 字符的中文论证，正文用 [D1] 和 [D2] 对应�
 资本投入和净利率的联系，区分已知事实与假设，列反例、可观测的证伪条件及如何调整预测。"""
 
 
-def _unique(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError(f"重复键 {key}")
-        out[key] = value
-    return out
-
-
 def loads(text):
-    return json.loads(text, object_pairs_hook=_unique)
+    return adapters.loads_json_strict(text, error_cls=ValueError, message_fmt="重复键 {key}")
 
 
 def read(path):
@@ -413,12 +404,7 @@ def _check_rows(rows, answers, mechanical=False):
 
 
 def _model_config(backend, model, timeout):
-    if (backend not in ("agy", "codex", "claude", "claude-mm", "claude-unified", "openai", "anthropic")
-            or not isinstance(model, str) or model.strip().lower() in ("", "default", "mock")):
-        raise ValueError("须指定真实后端及固定型号")
-    if type(timeout) is not int or timeout <= 0:
-        raise ValueError("超时须为正")
-    return {"backend": backend, "model": model, "timeout": timeout}
+    return adapters.require_real_model(backend, model, timeout=timeout)
 
 
 def _check_method(method, ballots):
@@ -442,13 +428,16 @@ def _check_method(method, ballots):
         configs.append(method["runner"])
     if judge is not None:
         configs.append(judge)
-    families = []
     for config in configs:
         exact(config, ("backend", "model", "timeout"), "模型信息")
         _model_config(**config)
-        families.append(adapters.infer_model_family(config["backend"], config["model"]))
-    if len(families) == 2 and ("unknown" in families or len(set(families)) < 2):
-        raise ValueError("正式模型调用请使用不同家族的独立裁判")
+    if len(configs) == 2:
+        adapters.require_independent_families(
+            configs[0]["backend"], configs[0]["model"],
+            [(configs[1]["backend"], configs[1]["model"])],
+            message="正式模型调用请使用不同家族的独立裁判",
+            reject_unknown=True,
+        )
 
 
 def _generate(p, method, config, *, call=None):

@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from adapters import AdapterError, call_llm, extract_json_object
+from adapters import AdapterError, TimeoutAdapterError, call_llm, call_with_retry, extract_json_object
 from checks_l1 import run_l1_checks
 from reliability import verdict_for
 
@@ -245,24 +245,19 @@ def _judge_one_group(
             task_context=task_context,
             retry_note=retry_note,
         )
-        res = None
-        for net_try in range(2):
-            try:
-                res = call_llm(
-                    prompt=usr_p,
-                    system_prompt=sys_p,
-                    backend=backend,
-                    model=model,
-                    timeout=timeout,
-                    allow_tools=False,
-                    effort=effort,
-                    expect_json=True,
-                )
-                break
-            except AdapterError:
-                if net_try == 1:
-                    raise
-        assert res is not None
+        res = call_with_retry(
+            lambda: call_llm(
+                prompt=usr_p,
+                system_prompt=sys_p,
+                backend=backend,
+                model=model,
+                timeout=timeout,
+                allow_tools=False,
+                effort=effort,
+                expect_json=True,
+            ),
+            attempts=2,
+        )
         total_dur += float(res.get("duration_s") or 0.0)
         if res.get("cost_usd") is not None:
             total_cost += float(res["cost_usd"])
@@ -694,29 +689,26 @@ def compare_reports_pairwise(
             + "## 报告甲\n" + full_report(first_text, MAX_REPORT_CHARS // 2)
             + "\n\n---\n\n## 报告乙\n" + full_report(second_text, MAX_REPORT_CHARS // 2)
         )
-        for attempt in range(2):
-            try:
-                res = call_llm(
-                    prompt=usr_p,
-                    system_prompt=sys_p,
-                    backend=judge_backend,
-                    model=judge_model,
-                    timeout=timeout,
-                    allow_tools=False,
-                    effort=judge_effort,
-                    expect_json=True,
-                )
-                ballot = extract_json_object(res["text"])
-                winner, margin = ballot.get("winner"), ballot.get("margin")
-                if (winner not in ("甲", "乙", "平局")
-                        or margin not in (("无",) if winner == "平局" else ("明显", "微弱"))
-                        or not isinstance(ballot.get("reason"), str) or not ballot["reason"].strip()):
-                    raise AdapterError("非法盲测选票")
-                return ballot
-            except AdapterError:
-                if attempt == 1:
-                    raise
-        raise AdapterError("成对盲测重试后仍失败")
+        def _attempt_pairwise() -> Dict[str, Any]:
+            res = call_llm(
+                prompt=usr_p,
+                system_prompt=sys_p,
+                backend=judge_backend,
+                model=judge_model,
+                timeout=timeout,
+                allow_tools=False,
+                effort=judge_effort,
+                expect_json=True,
+            )
+            ballot = extract_json_object(res["text"])
+            winner, margin = ballot.get("winner"), ballot.get("margin")
+            if (winner not in ("甲", "乙", "平局")
+                    or margin not in (("无",) if winner == "平局" else ("明显", "微弱"))
+                    or not isinstance(ballot.get("reason"), str) or not ballot["reason"].strip()):
+                raise AdapterError("非法盲测选票")
+            return ballot
+
+        return call_with_retry(_attempt_pairwise, attempts=2)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f1 = pool.submit(_run_one, text_a, text_b)

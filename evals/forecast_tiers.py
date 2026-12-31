@@ -2,8 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
-import os
-import shutil
 from pathlib import Path
 import tempfile
 from threading import Lock
@@ -75,14 +73,7 @@ def short_prompt(packet, method):
 
 def _preflight(backend):
     """Fail locally before generation if the second-stage judge cannot even start."""
-    if backend == "openai":
-        if not (os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY")):
-            raise ValueError("未设置 OPENAI_API_KEY 或 OPENROUTER_API_KEY")
-    elif backend == "anthropic":
-        if not os.getenv("ANTHROPIC_API_KEY"):
-            raise ValueError("未设置 ANTHROPIC_API_KEY")
-    elif not shutil.which(backend):
-        raise ValueError(f"找不到模型命令 {backend}")
+    f.adapters.preflight_backend(backend)
 
 
 def _live(args, rows, rich, meter, progress):
