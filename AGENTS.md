@@ -112,6 +112,7 @@ python3 tools/reports_index.py --check
 
 - 本地克隆路径：`~/ai-berkshire/`
 - 远程仓库：`https://github.com/xbtlin/ai-berkshire.git`
+- 代码/配置改动完成并通过相关校验后，自动执行 `git commit` 并 `git push` 到当前 `origin`（`JGXC100/ai-berkshire`），无需每次再询问；若存在与本次任务无关的改动或敏感文件，不要一并暂存
 - 推送前先 `git pull --rebase origin main`（远程经常有新提交）
 - commit message 用中文，描述清楚改了什么
 - 不要推送中间过程文件（如 data_collection.md），只推最终报告
