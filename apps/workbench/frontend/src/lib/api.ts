@@ -83,6 +83,78 @@ export interface TerminalCalcResponse {
   } | null;
 }
 
+export interface AIConfig {
+  backend: string;
+  base_url: string;
+  model: string;
+  timeout: number;
+  has_api_key: boolean;
+  api_key_masked: string;
+  key_source: "local" | "env" | "none";
+  available_backends: Record<string, boolean>;
+  config_path: string;
+}
+
+export interface SkillSummary {
+  id: string;
+  label: string;
+  title: string;
+  category: string;
+  profile: string;
+  is_team: boolean;
+  roles: { id: string; name: string }[];
+  uses_arguments: boolean;
+  char_count: number;
+  source_path: string;
+}
+
+export interface SkillDetail extends Omit<SkillSummary, "uses_arguments" | "char_count" | "roles"> {
+  roles: { id: string; name: string; focus: string }[];
+  content: string;
+}
+
+export interface SkillRunSummary {
+  id: string;
+  skill_id: string;
+  skill_label: string;
+  arguments: string;
+  status: string;
+  backend: string;
+  model: string;
+  is_team: boolean;
+  created_at: string;
+  duration_s: number | null;
+  l1_status: string | null;
+}
+
+export interface SkillRunRecord {
+  id: string;
+  skill_id: string;
+  skill_label: string;
+  skill_title: string;
+  profile: string;
+  arguments: string;
+  backend: string;
+  model: string;
+  is_team: boolean;
+  status: "queued" | "running" | "done" | "error" | "cancelled";
+  stage: string;
+  roles: { id: string; name: string; status: string; duration_s: number | null; output: string; error: string }[];
+  output: string;
+  error: string;
+  usage: Record<string, unknown>;
+  l1_summary: {
+    verdict_hint: "PASS" | "REVISE" | "REJECT";
+    fail_count: number;
+    fails: { id: string; status: string; reason: string }[];
+    signals: Record<string, unknown>;
+    char_count: number;
+  } | null;
+  created_at: string;
+  finished_at: string | null;
+  duration_s: number | null;
+}
+
 export interface EvalsOverview {
   leaderboard: {
     main: Record<string, string>[];
@@ -192,12 +264,54 @@ export const api = {
     }),
   auditExtract: (path: string, ratio = 0.15, seed = 42) =>
     request<any>(`/api/tools/audit/extract?path=${encodeURIComponent(path)}&ratio=${ratio}&seed=${seed}`),
+  auditExtractText: (body: { text: string; label?: string; ratio?: number; seed?: number }) =>
+    request<any>("/api/tools/audit/extract-text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   auditVerdict: (results: Record<string, unknown>[]) =>
     request<any>("/api/tools/audit/verdict", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ results }),
     }),
+  aiConfig: () => request<AIConfig>("/api/ai/config"),
+  saveAIConfig: (body: {
+    backend: string;
+    base_url?: string;
+    api_key?: string;
+    clear_api_key?: boolean;
+    model?: string;
+    timeout?: number;
+  }) =>
+    request<AIConfig>("/api/ai/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  testAI: () =>
+    request<{ ok: boolean; backend: string; model: string; duration_s: number; reply_preview: string }>("/api/ai/test", {
+      method: "POST",
+    }),
+  skills: () => request<{ items: SkillSummary[] }>("/api/skills"),
+  skillDetail: (id: string) => request<SkillDetail>(`/api/skills/${encodeURIComponent(id)}`),
+  runSkill: (body: {
+    skill_id: string;
+    arguments: string;
+    extra_context?: string;
+    quote_market?: string;
+    quote_code?: string;
+  }) =>
+    request<SkillRunRecord>("/api/skills/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  skillRuns: (limit = 30) => request<{ items: SkillRunSummary[] }>(`/api/skills/runs/list?limit=${limit}`),
+  skillRun: (runId: string) => request<SkillRunRecord>(`/api/skills/runs/${encodeURIComponent(runId)}`),
+  cancelSkillRun: (runId: string) =>
+    request<SkillRunRecord>(`/api/skills/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
   buffett: (params: Record<string, string | number>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {

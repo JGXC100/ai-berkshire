@@ -17,19 +17,18 @@ type ToolTab = "terminal" | "mcap" | "cross" | "calc" | "audit";
 
 export function ToolsPage({
   auditInitialPath,
-  onClearAuditPath,
+  auditInitialText,
 }: {
   auditInitialPath: string | null;
-  onClearAuditPath: () => void;
+  auditInitialText?: { label: string; text: string } | null;
 }) {
-  const [tab, setTab] = useState<ToolTab>(auditInitialPath ? "audit" : "terminal");
+  const [tab, setTab] = useState<ToolTab>(auditInitialPath || auditInitialText ? "audit" : "terminal");
 
   useEffect(() => {
-    if (auditInitialPath) {
+    if (auditInitialPath || auditInitialText) {
       setTab("audit");
-      onClearAuditPath();
     }
-  }, [auditInitialPath, onClearAuditPath]);
+  }, [auditInitialPath, auditInitialText]);
 
   const tabs: { id: ToolTab; label: string }[] = [
     { id: "terminal", label: "终值 PE / 情景 IRR" },
@@ -66,7 +65,7 @@ export function ToolsPage({
       {tab === "mcap" && <MarketCapPanel />}
       {tab === "cross" && <CrossValidatePanel />}
       {tab === "calc" && <ExactCalcPanel />}
-      {tab === "audit" && <AuditPanel initialPath={auditInitialPath || ""} />}
+      {tab === "audit" && <AuditPanel initialPath={auditInitialPath || ""} initialText={auditInitialText || null} />}
     </div>
   );
 }
@@ -462,7 +461,13 @@ function ExactCalcPanel() {
   );
 }
 
-function AuditPanel({ initialPath }: { initialPath: string }) {
+function AuditPanel({
+  initialPath,
+  initialText,
+}: {
+  initialPath: string;
+  initialText: { label: string; text: string } | null;
+}) {
   const [path, setPath] = useState(initialPath || "reports/五粮液/五粮液-research-20261222.md");
   const [items, setItems] = useState<any[]>([]);
   const [verdict, setVerdict] = useState<any>(null);
@@ -485,6 +490,19 @@ function AuditPanel({ initialPath }: { initialPath: string }) {
       setPath(initialPath);
     }
   }, [initialPath]);
+
+  useEffect(() => {
+    if (!initialText?.text) return;
+    setErr("");
+    setLoading(true);
+    setVerdict(null);
+    setPath(initialText.label);
+    api
+      .auditExtractText({ text: initialText.text, label: initialText.label, ratio: 0.15, seed: 42 })
+      .then((res) => setItems(res.items || []))
+      .catch((e) => setErr(e.message))
+      .finally(() => setLoading(false));
+  }, [initialText]);
 
   const compute = () => {
     setErr("");

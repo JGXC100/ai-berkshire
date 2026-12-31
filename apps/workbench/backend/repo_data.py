@@ -420,13 +420,11 @@ class WorkbenchRepository:
     def calc_audit_verdict(self, results: list[dict[str, Any]]) -> dict[str, Any]:
         return _to_json_safe(report_audit.compute_verdict(results))
 
-    def extract_audit_points(self, rel_path: str, ratio: float = 0.15, seed: int | None = 42) -> dict[str, Any]:
-        full = safe_repo_path(rel_path)
-        text = full.read_text(encoding="utf-8", errors="replace")
+    def extract_audit_points_from_text(self, text: str, label: str = "skill-output", ratio: float = 0.15, seed: int | None = 42) -> dict[str, Any]:
         all_pts = report_audit.extract_data_points(text)
         sampled = report_audit.sample_points(all_pts, ratio=ratio, seed=seed) if all_pts else []
         return {
-            "path": rel_path,
+            "path": label,
             "total_points": len(all_pts),
             "sampled_count": len(sampled),
             "ratio": ratio,
@@ -441,6 +439,11 @@ class WorkbenchRepository:
                 for p in sampled
             ],
         }
+
+    def extract_audit_points(self, rel_path: str, ratio: float = 0.15, seed: int | None = 42) -> dict[str, Any]:
+        full = safe_repo_path(rel_path)
+        text = full.read_text(encoding="utf-8", errors="replace")
+        return self.extract_audit_points_from_text(text, label=rel_path, ratio=ratio, seed=seed)
 
     # ------------------------------------------------------------------
     # Screeners & on-demand live market quotes

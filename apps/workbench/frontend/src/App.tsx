@@ -7,6 +7,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { ToolsPage } from "./pages/ToolsPage";
 import { MarketsPage } from "./pages/MarketsPage";
 import { EvalsPage } from "./pages/EvalsPage";
+import { SkillsPage } from "./pages/SkillsPage";
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("overview");
@@ -23,6 +24,7 @@ export default function App() {
   const [libPath, setLibPath] = useState<string | null>(null);
   const [libGroup, setLibGroup] = useState("");
   const [auditPath, setAuditPath] = useState<string | null>(null);
+  const [auditText, setAuditText] = useState<{ label: string; text: string } | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -69,14 +71,27 @@ export default function App() {
   };
 
   const sendToAudit = (path: string) => {
+    setAuditText(null);
     setAuditPath(path);
+    setTab("tools");
+  };
+
+  const sendOutputToAudit = (label: string, text: string) => {
+    setAuditPath(null);
+    setAuditText({ label, text });
     setTab("tools");
   };
 
   return (
     <Layout
       active={tab}
-      onSelect={setTab}
+      onSelect={(next) => {
+        if (next !== "tools") {
+          setAuditPath(null);
+          setAuditText(null);
+        }
+        setTab(next);
+      }}
       theme={theme}
       onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
       onRefresh={refreshCatalog}
@@ -104,10 +119,13 @@ export default function App() {
           onSendToAudit={sendToAudit}
         />
       )}
+      {tab === "skills" && (
+        <SkillsPage onSendOutputToAudit={sendOutputToAudit} />
+      )}
       {tab === "tools" && (
         <ToolsPage
           auditInitialPath={auditPath}
-          onClearAuditPath={() => setAuditPath(null)}
+          auditInitialText={auditText}
         />
       )}
       {tab === "markets" && <MarketsPage />}

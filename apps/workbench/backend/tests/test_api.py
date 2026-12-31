@@ -1,6 +1,9 @@
 """Unit tests for the local AI Berkshire workbench backend (no network required)."""
 from pathlib import Path
+import stat
 import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -9,11 +12,13 @@ if str(WORKBENCH_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKBENCH_ROOT))
 
 from backend.main import (  # noqa: E402
+    AuditExtractTextRequest,
     AuditVerdictRequest,
     CrossValidateRequest,
     ExactCalcRequest,
     MarketCapRequest,
     TerminalCalcRequest,
+    audit_extract_text,
     audit_verdict,
     buffett_screen,
     cross_validate,
@@ -29,6 +34,7 @@ from backend.main import (  # noqa: E402
     terminal_presets,
 )
 from backend.repo_data import TTLCache, safe_repo_path  # noqa: E402
+from backend import skill_runner  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 
@@ -95,6 +101,53 @@ class TestWorkbenchBackend(unittest.TestCase):
         self.assertTrue(second["cached"])
         with patch("backend.repo_data.time.monotonic", return_value=1e12):
             self.assertIsNone(cache.get("x"))
+
+    def test_skills_catalog_config_masking_and_mock_team_run(self):
+        skills = skill_runner.list_skills()
+        self.assertEqual(len(skills), 23)
+        team = {s["id"]: s for s in skills}
+        self.assertTrue(team["investment-team"]["is_team"])
+        self.assertEqual(len(team["investment-team"]["roles"]), 4)
+        self.assertTrue(team["earnings-team"]["is_team"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "workbench_config.json"
+            runs_dir = Path(tmp) / "workbench_runs"
+            with patch.object(skill_runner, "CONFIG_PATH", cfg_path), \
+                 patch.object(skill_runner, "RUNS_DIR", runs_dir):
+                with self.assertRaises(ValueError):
+                    skill_runner.save_ai_config({"backend": "openai", "base_url": "ftp://bad.invalid"})
+                saved = skill_runner.save_ai_config({
+                    "backend": "openai",
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-test-1234567890",
+                    "model": "gpt-4o-mini",
+                    "timeout": 90,
+                })
+                self.assertTrue(saved["has_api_key"])
+                self.assertNotIn("1234567890", saved["api_key_masked"])
+                self.assertTrue(saved["api_key_masked"].endswith("7890"))
+                self.assertEqual(stat.S_IMODE(cfg_path.stat().st_mode), 0o600)
+
+                cleared = skill_runner.save_ai_config({"backend": "mock", "clear_api_key": True})
+                self.assertFalse(cleared["has_api_key"])
+
+                mgr = skill_runner.SkillRunManager()
+                rec = mgr.start_run(skill_id="investment-team", arguments="五粮液")
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    cur = mgr.get_run(rec["id"])
+                    if cur["status"] != "running":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(cur["status"], "done", cur.get("error"))
+                self.assertEqual(len(cur["roles"]), 4)
+                self.assertTrue(all(r["status"] == "done" and r["output"] for r in cur["roles"]))
+                self.assertTrue(cur["l1_summary"])
+                self.assertEqual(len(mgr.list_runs()), 1)
+
+        ext = audit_extract_text(AuditExtractTextRequest(text="营业收入：7518亿元\n毛利率：56.2%\n", ratio=1.0))
+        self.assertGreaterEqual(ext["total_points"], 2)
 
 
 if __name__ == "__main__":

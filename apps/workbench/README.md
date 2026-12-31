@@ -6,6 +6,7 @@
 
 - **概览首页**：研报库总量、按桶/类型/月份分布图、高频公司与最新成品研报
 - **研报库**：复用 `tools/_catalog.py` 与 `reports/index.json`（涵盖 `reports/`、`投资炼丹/`、`筛选公司/`），默认隐藏 `Draft`（支持开关切换），支持元数据与正文全文检索、Markdown 阅读及关联底稿展示
+- **AI 技能台**：可视化点选 23 个 `skills/*.md`、填写分析对象与可选行情快照/附加材料，通过网页配置的 AI 接口（OpenAI 兼容 / Anthropic / 本机 CLI / Mock 演示）异步执行；`investment-team`、`earnings-team` 自动拆为 4 视角并行 + 汇总，完成后自动跑 `evals/checks_l1` 检查，历史与配置仅保存在 gitignored 的 `local/`
 - **估值与审计工具台**：
   - 市值验算（`financial_rigor.compute_market_cap`）
   - 多源交叉验证（`financial_rigor.compute_cross_validate`）

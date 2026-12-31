@@ -8,14 +8,16 @@ import {
   Moon,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
 } from "lucide-react";
 
-export type TabId = "overview" | "library" | "tools" | "markets" | "evals";
+export type TabId = "overview" | "library" | "skills" | "tools" | "markets" | "evals";
 
 const NAV_ITEMS: { id: TabId; label: string; desc: string; icon: typeof LayoutDashboard }[] = [
   { id: "overview", label: "概览", desc: "研报与系统全景", icon: LayoutDashboard },
   { id: "library", label: "研报库", desc: "检索与全文阅读", icon: BookOpen },
+  { id: "skills", label: "AI 技能台", desc: "点选 Skill 分析", icon: Sparkles },
   { id: "tools", label: "估值与审计", desc: "计算与数据抽检", icon: Calculator },
   { id: "markets", label: "筛股与行情", desc: "筛选池与实时价", icon: LineChart },
   { id: "evals", label: "评测控制台", desc: "榜单与十年回放", icon: FlaskConical },
