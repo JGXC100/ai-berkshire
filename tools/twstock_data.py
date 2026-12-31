@@ -32,21 +32,17 @@ import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 
+if __package__:
+    from ._common import force_utf8_stdio as _force_utf8_stdio
+else:
+    from _common import force_utf8_stdio as _force_utf8_stdio
+
 _API = "https://api.finmindtrade.com/api/v4/data"
 _TIMEOUT = 30
 _TOKEN_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "local", "finmind_token.txt",
 )
-
-
-def _force_utf8_stdio():
-    """Windows 控制台默认 GBK，❌/✅ 等字符会让 print() 抛 UnicodeEncodeError。"""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def _token():

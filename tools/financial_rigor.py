@@ -22,6 +22,11 @@ import math
 import sys
 from decimal import Decimal, Context, ROUND_HALF_EVEN, InvalidOperation
 
+if __package__:
+    from ._common import force_utf8_stdio as _force_utf8_stdio
+else:
+    from _common import force_utf8_stdio as _force_utf8_stdio
+
 # ---------------------------------------------------------------------------
 # Exact Decimal Engine (no floating-point drift)
 # ---------------------------------------------------------------------------
@@ -55,58 +60,53 @@ def fmt_number(d: Decimal, unit: str = "") -> str:
     return f"{v:,.2f}"
 
 
-def _force_utf8_stdio():
-    """把 stdout/stderr 强制切到 UTF-8。
-
-    Windows 控制台默认 GBK，本工具输出的 ❌ / ⚠️ / ✅ 会抛 UnicodeEncodeError，
-    导致「偏差超标」这条最该被看到的告警路径反而直接崩溃退出。
-    """
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding='utf-8', errors='replace')
-        except Exception:
-            pass
-
-
 # ---------------------------------------------------------------------------
 # 1. Market Cap Verification (股价×总股本 vs 报告市值)
 # ---------------------------------------------------------------------------
 
-def verify_market_cap(price, shares, reported_cap, currency=""):
-    """Verify market cap = price × shares, compare with reported value."""
+def compute_market_cap(price, shares, reported_cap) -> dict:
+    """Pure market cap calculation with no stdout side effects."""
     p = exact(price)
     s = exact(shares)
     r = exact(reported_cap)
-
     calculated = _CTX.multiply(p, s)
     if r == 0:
-        # A nonzero calculated cap cannot agree with a zero reference.
         deviation = float("inf") if calculated != 0 else 0
     else:
         deviation = abs(float(calculated - r) / float(r)) * 100
+    status = "fail" if deviation > 5 else ("warn" if deviation > 1 else "ok")
+    return {
+        "price": p, "shares": s, "reported": r,
+        "calculated": calculated, "deviation_pct": deviation,
+        "status": status, "passed": deviation <= 5,
+    }
+
+
+def verify_market_cap(price, shares, reported_cap, currency=""):
+    """Verify market cap = price × shares, compare with reported value."""
+    res = compute_market_cap(price, shares, reported_cap)
+    deviation = res["deviation_pct"]
 
     print("=" * 60)
     print("市值验算 (Market Cap Verification)")
     print("=" * 60)
-    print(f"  股价 (Price):       {p} {currency}")
-    print(f"  总股本 (Shares):    {fmt_number(s)}")
-    print(f"  计算市值:           {fmt_number(calculated)} {currency}")
-    print(f"  报告市值:           {fmt_number(r)} {currency}")
+    print(f"  股价 (Price):       {res['price']} {currency}")
+    print(f"  总股本 (Shares):    {fmt_number(res['shares'])}")
+    print(f"  计算市值:           {fmt_number(res['calculated'])} {currency}")
+    print(f"  报告市值:           {fmt_number(res['reported'])} {currency}")
     print(f"  偏差:               {deviation:.2f}%")
     print()
 
-    if deviation > 5:
+    if res["status"] == "fail":
         print(f"  ❌ 警告: 偏差 {deviation:.1f}% > 5%, 请检查:")
         print(f"     - 股本是否为最新（回购/增发）?")
         print(f"     - 单位是否一致（港币 vs 人民币 vs 美元）?")
         print(f"     - 股价是否为最新?")
-        return False
-    elif deviation > 1:
+    elif res["status"] == "warn":
         print(f"  ⚠️  偏差 {deviation:.1f}% 在可接受范围, 可能因股价波动/股本变化")
-        return True
     else:
         print(f"  ✅ 验证通过, 偏差仅 {deviation:.2f}%")
-        return True
+    return res["passed"]
 
 
 # ---------------------------------------------------------------------------
@@ -182,36 +182,42 @@ def verify_valuation(price, eps=None, bvps=None, fcf_per_share=None,
 # 3. Cross-Source Data Validation (多源交叉验证)
 # ---------------------------------------------------------------------------
 
-def cross_validate(field_name, source_values: dict, unit="", tolerance_pct=2.0):
-    """Compare a data point across multiple sources, flag discrepancies."""
-    print("=" * 60)
-    print(f"交叉验证: {field_name} (Cross-Validation)")
-    print("=" * 60)
-
+def compute_cross_validate(source_values: dict, tolerance_pct=2.0) -> dict:
+    """Pure cross-source validation with no stdout side effects."""
     values = {k: exact(v) for k, v in source_values.items()}
-    sources = list(values.keys())
-    nums = list(values.values())
-
-    # Find median as reference
-    sorted_vals = sorted(float(v) for v in nums)
+    sorted_vals = sorted(float(v) for v in values.values())
     n = len(sorted_vals)
-    median = sorted_vals[n // 2] if n % 2 == 1 else (sorted_vals[n//2-1] + sorted_vals[n//2]) / 2
-
-    print(f"  数据来源数: {len(sources)}")
-    print(f"  参考中位数: {fmt_number(exact(median))} {unit}")
-    print()
-
+    median = sorted_vals[n // 2] if n % 2 == 1 else (sorted_vals[n // 2 - 1] + sorted_vals[n // 2]) / 2
+    entries = []
     all_ok = True
     for src, val in values.items():
         if median != 0:
             dev = abs(float(val) - median) / abs(median) * 100
         else:
-            # A nonzero value cannot agree with a zero reference in relative terms.
             dev = 0 if val == 0 else math.inf
-        status = "✅" if dev <= tolerance_pct else "❌"
-        if dev > tolerance_pct:
+        ok = dev <= tolerance_pct
+        if not ok:
             all_ok = False
-        print(f"  {status} {src:20s}: {fmt_number(val)} {unit}  (偏差 {dev:.2f}%)")
+        entries.append({"source": src, "value": val, "deviation_pct": dev, "ok": ok})
+    return {"consensus": median, "all_consistent": all_ok, "entries": entries}
+
+
+def cross_validate(field_name, source_values: dict, unit="", tolerance_pct=2.0):
+    """Compare a data point across multiple sources, flag discrepancies."""
+    res = compute_cross_validate(source_values, tolerance_pct=tolerance_pct)
+    median = res["consensus"]
+    all_ok = res["all_consistent"]
+
+    print("=" * 60)
+    print(f"交叉验证: {field_name} (Cross-Validation)")
+    print("=" * 60)
+    print(f"  数据来源数: {len(res['entries'])}")
+    print(f"  参考中位数: {fmt_number(exact(median))} {unit}")
+    print()
+
+    for entry in res["entries"]:
+        status = "✅" if entry["ok"] else "❌"
+        print(f"  {status} {entry['source']:20s}: {fmt_number(entry['value'])} {unit}  (偏差 {entry['deviation_pct']:.2f}%)")
 
     print()
     if all_ok:
@@ -220,10 +226,8 @@ def cross_validate(field_name, source_values: dict, unit="", tolerance_pct=2.0):
         print(f"  ⚠️  存在来源偏差 > {tolerance_pct}%, 请核实差异原因")
         print(f"     建议: 优先采用公司年报/交易所数据")
 
-    # Consensus value
-    consensus = median
-    print(f"\n  共识值 (加权中位数): {fmt_number(exact(consensus))} {unit}")
-    return {"consensus": consensus, "all_consistent": all_ok}
+    print(f"\n  共识值 (加权中位数): {fmt_number(exact(median))} {unit}")
+    return {"consensus": median, "all_consistent": all_ok}
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +311,16 @@ def benford_check(values: list):
 # 5. Exact Calculator (精确计算器)
 # ---------------------------------------------------------------------------
 
+def compute_exact_calc(expr: str) -> Decimal:
+    """Pure restricted-AST Decimal evaluation with no stdout side effects."""
+    expr = expr.strip()
+    tree = ast.parse(expr, mode="eval")
+    d_result = _evaluate_decimal_ast(tree.body, expr)
+    if not d_result.is_finite():
+        raise ValueError("计算结果不是有限数")
+    return d_result
+
+
 def exact_calc(expr: str):
     """Evaluate a financial expression with exact decimal arithmetic.
 
@@ -319,10 +333,7 @@ def exact_calc(expr: str):
 
     try:
         expr = expr.strip()
-        tree = ast.parse(expr, mode="eval")
-        d_result = _evaluate_decimal_ast(tree.body, expr)
-        if not d_result.is_finite():
-            raise ValueError("计算结果不是有限数")
+        d_result = compute_exact_calc(expr)
         display = fmt_number(d_result) if math.isfinite(float(d_result)) else str(d_result)
         print(f"  表达式: {expr}")
         print(f"  结果:   {display}")

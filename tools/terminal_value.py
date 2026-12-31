@@ -63,20 +63,10 @@ import argparse
 import json
 import sys
 
-# ---------------------------------------------------------------------------
-# 输出编码：Windows 控制台默认 GBK，本工具的 ⚠ / ✓ 会抛 UnicodeEncodeError
-# ---------------------------------------------------------------------------
-
-
-def _force_utf8_stdio():
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            try:
-                reconfigure(encoding="utf-8")
-            except Exception:
-                pass
-
+if __package__:
+    from ._common import force_utf8_stdio as _force_utf8_stdio
+else:
+    from _common import force_utf8_stdio as _force_utf8_stdio
 
 _force_utf8_stdio()
 

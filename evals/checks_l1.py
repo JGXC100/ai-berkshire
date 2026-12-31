@@ -18,9 +18,14 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?\n[ \t]*\1[ \t]*$", re.M | re.S)
+_TOOLS_DIR = str(Path(__file__).resolve().parents[1] / "tools")
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+from _common import count_table_cols as _count_table_cols, strip_fenced_blocks
+
 FENCE_LINE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 LOCAL_PATH_RE = re.compile(
@@ -59,14 +64,6 @@ MIXED_EN_FILLER_RE = re.compile(
     r"(?<![A-Za-z0-9_/-])(?:buy\s+time|upside|downside|bull\s+case|bear\s+case|push\s+一下|anchor\s+在)(?![A-Za-z0-9_/-])",
     re.I,
 )
-
-
-def strip_fenced_blocks(text: str) -> str:
-    """替换代码块为空行，保留准确行号。"""
-    def _blank(match: re.Match) -> str:
-        return "\n" * match.group(0).count("\n")
-
-    return FENCE_RE.sub(_blank, text)
 
 
 def load_privacy_terms(extra_terms_file: Optional[Path] = None) -> List[str]:
@@ -235,16 +232,6 @@ def _check_bold_cjk_line(line: str) -> List[str]:
         if re.match(CJK_PUNCT_CLOSE, last_inner) and re.match(WORD_CHAR, after_close):
             errs.append(f"闭合 ** 前紧贴标点且后紧贴正文导致渲染失效：{clean[max(0, open_p-2):min(len(clean), close_p+8)]}")
     return errs
-
-
-def _count_table_cols(line: str) -> int:
-    s = line.strip()
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|"):
-        s = s[:-1]
-    # 忽略转义的 \|
-    return len(re.split(r"(?<!\\)\|", s))
 
 
 def check_r_w04_markdown(text: str) -> Dict[str, Any]:

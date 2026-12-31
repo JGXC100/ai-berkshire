@@ -212,6 +212,13 @@ class TestExactCalcSemantics(unittest.TestCase):
             self.assertTrue(F.verify_market_cap(10, 100, 1005))
             self.assertFalse(F.verify_market_cap(10, 100, 1060))
 
+    def test_pure_compute_interfaces_need_no_stdout_redirect(self):
+        self.assertEqual(F.compute_exact_calc('0.1 + 0.2'), Decimal('0.3'))
+        mc = F.compute_market_cap(10, 100, 1005)
+        self.assertEqual((mc['status'], mc['passed']), ('ok', True))
+        cv = F.compute_cross_validate({'年报': 100, '来源二': 101, '异常': 120}, tolerance_pct=2)
+        self.assertEqual((cv['consensus'], cv['all_consistent']), (101.0, False))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -12,14 +12,10 @@ from datetime import datetime, timedelta
 from urllib.request import urlopen, Request
 from collections import OrderedDict
 
-
-def _force_utf8_stdio():
-    """Windows 控制台默认 GBK，❌/✅ 等字符会让 print() 抛 UnicodeEncodeError。"""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+if __package__:
+    from ._common import force_utf8_stdio as _force_utf8_stdio
+else:
+    from _common import force_utf8_stdio as _force_utf8_stdio
 
 
 # ============================================================

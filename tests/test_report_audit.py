@@ -356,6 +356,12 @@ class TestVerdictSources(unittest.TestCase):
         self.assertEqual(missing['verdict'], 'REVIEW')
         self.assertEqual(missing['pending_count'], 1)
 
+    def test_compute_verdict_and_escaped_pipe_cells_are_pure(self):
+        out = R.compute_verdict([dict(id=1, label='Revenue', reported_value=100,
+                                      fetched_value=100.5, fetched_source='fixture')])
+        self.assertEqual(out['verdict'], 'PASS')
+        self.assertEqual(R._split_table_cells(r'| A \| B | 100 | |'), [' A \\| B ', ' 100 ', ' '])
+
     def test_cli_exit_code_matches_single_source_verdict(self):
         for fetched, expected_code, expected_verdict in (
                 (200, 1, 'FAIL'), (100, 0, 'PASS')):
